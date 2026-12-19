@@ -93,7 +93,7 @@ private func startIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float,
         return
     }
     let onAnEdge = x >= 1 - Config.edgeWidth || x <= Config.edgeWidth || y <= Config.bottomEdgeHeight
-    if onAnEdge && looksLikePalm(size: size) {
+    if onAnEdge && looksLikePalm(size: size, length: major) {
         Slide.ignoredFinger = finger
         return
     }
@@ -113,9 +113,13 @@ private func startIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float,
 }
 
 // Palm rejection: too big for a finger, or right after typing (when palms brush the trackpad)
-private func looksLikePalm(size: Float) -> Bool {
+private func looksLikePalm(size: Float, length: Float) -> Bool {
     if Config.maxTouchSize > 0 && size > Config.maxTouchSize {
         debugLog(String(format: "  ignored: touch size %.2f is bigger than a finger (palm?)", size))
+        return true
+    }
+    if Config.maxTouchLength > 0 && length > Config.maxTouchLength {
+        debugLog(String(format: "  ignored: touch length %.1f is longer than a finger (palm?)", length))
         return true
     }
     if Config.ignoreEdgesAfterTyping > 0 {
