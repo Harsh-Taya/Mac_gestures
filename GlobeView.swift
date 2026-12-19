@@ -9,7 +9,7 @@ struct GlobeView: View {
 
     private let stepAngle = 40.0        // degrees between neighbouring cards on the globe
     private let radius: CGFloat = 520   // how big the invisible globe is
-    private let tiltSign = -1.0         // flip to 1.0 if the side cards face inward instead of outward
+    private let tiltSign = 1.0          // 1.0: side cards curve away like a globe; -1.0: inward like a bowl
 
     var body: some View {
         ZStack {

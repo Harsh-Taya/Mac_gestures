@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Brightness.load()
         SystemHUD.load()
         RecentApps.start()
-        WindowPreviews.requestPermissionIfNeeded()
+        WindowPreviews.start()
         controlPanel = ControlPanel()
 
         if Volume.outputDevice().flatMap(Volume.get) == nil {

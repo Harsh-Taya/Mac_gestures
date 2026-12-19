@@ -20,6 +20,7 @@ enum Config {
     static let switcherStepWidth: Float = 0.12      // slide this much of the pad's width to move one app
     static let switcherDirection: Float = -1        // -1: drag the globe like a page; 1: the opposite
     static let switcherLivePreviews = true          // window previews (needs Screen Recording permission)
+    static let switcherBlurBackground = true        // blur the whole screen behind the globe
 
     // Run with  ./MacGestures --debug  to print what the app sees and does
     static let debug = CommandLine.arguments.contains("--debug")

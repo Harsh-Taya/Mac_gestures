@@ -39,7 +39,6 @@ private var pendingRotation: Double? = nil
 @MainActor enum Switcher {
     private static var window: NSPanel?
     private static var apps: [NSRunningApplication] = []
-    private static var previewCache: [pid_t: NSImage] = [:]   // last picture of each app, shown instantly
     private static var isOpen = false
 
     // Called from the trackpad thread as often as it likes: only the newest value reaches the screen
@@ -69,16 +68,14 @@ private var pendingRotation: Double? = nil
             SwitcherModel.Card(id: app.processIdentifier,
                                name: app.localizedName ?? "App",
                                icon: app.icon ?? NSImage(),
-                               preview: previewCache[app.processIdentifier])
+                               preview: WindowPreviews.cached(app.processIdentifier))
         }
         isOpen = true
         showWindow()
 
-        if Config.switcherLivePreviews {
-            WindowPreviews.capture(pids: apps.map { $0.processIdentifier }) { pid, image in
-                previewCache[pid] = image
-                SwitcherModel.shared.setPreview(image, for: pid)
-            }
+        // Refresh the pictures of windows that are visible right now
+        WindowPreviews.capture(pids: apps.map { $0.processIdentifier }) { pid, image in
+            SwitcherModel.shared.setPreview(image, for: pid)
         }
     }
 
@@ -103,9 +100,9 @@ private var pendingRotation: Double? = nil
 
     // MARK: Window
 
+    // A window covering the whole screen: blurred background, globe in the middle
     private static func makeWindow() -> NSPanel {
-        let size = NSSize(width: 1200, height: 520)
-        let p = NSPanel(contentRect: NSRect(origin: .zero, size: size),
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
         p.isOpaque = false
@@ -115,9 +112,21 @@ private var pendingRotation: Double? = nil
         p.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
-        let hosting = NSHostingView(rootView: GlobeView())
-        hosting.frame = NSRect(origin: .zero, size: size)
-        p.contentView = hosting
+        let root: NSView
+        if Config.switcherBlurBackground {
+            let blur = NSVisualEffectView()              // blurs everything behind the window
+            blur.material = .fullScreenUI
+            blur.blendingMode = .behindWindow
+            blur.state = .active
+            root = blur
+        } else {
+            root = NSView()
+        }
+        let hosting = NSHostingView(rootView: GlobeView())   // the globe sits centred on top
+        hosting.frame = root.bounds
+        hosting.autoresizingMask = [.width, .height]
+        root.addSubview(hosting)
+        p.contentView = root
         return p
     }
 
@@ -125,12 +134,11 @@ private var pendingRotation: Double? = nil
         let w = window ?? makeWindow()
         window = w
 
-        // Centre it on the screen the pointer is on
+        // Cover the screen the pointer is on
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         if let s = screen?.frame {
-            let size = w.frame.size
-            w.setFrameOrigin(NSPoint(x: s.midX - size.width / 2, y: s.midY - size.height / 2))
+            w.setFrame(s, display: false)
         }
 
         w.alphaValue = 0
