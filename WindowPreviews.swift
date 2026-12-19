@@ -36,6 +36,10 @@ import ScreenCaptureKit
             CGRequestScreenCaptureAccess()
         }
 
+        // Every picture makes macOS show its screen-recording dot in the menu bar for a while.
+        // In this mode pictures are only taken when the switcher opens (see Switcher.open).
+        if Config.previewsOnlyWhenSwitcherOpens { return }
+
         // Shortly after you switch to an app (once its window has come to the front)
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main

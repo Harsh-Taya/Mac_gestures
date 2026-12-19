@@ -73,7 +73,7 @@ private var pendingRotation: Double? = nil
         WindowPreviews.capture(pids: [apps[0].processIdentifier]) { pid, image in
             Switcher.ring?.setPreview(image, for: pid)
         }
-        WindowPreviews.sweep(limit: 100, onlyMissing: true) { pid, image in
+        WindowPreviews.sweep(limit: 100, onlyMissing: !Config.previewsOnlyWhenSwitcherOpens) { pid, image in
             Switcher.ring?.setPreview(image, for: pid)
         }
     }

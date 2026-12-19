@@ -7,6 +7,7 @@
 
 import Foundation
 import CoreAudio
+import CoreGraphics
 
 private enum Mode {
     case none
@@ -74,7 +75,7 @@ private let onTouches: MTContactCallbackFunction = { _, touches, count, _, _ in
 
     if t.identifier != Slide.activeFinger {
         if Slide.mode != .none { Slide.end(commit: true) }   // the old finger is gone
-        startIfOnEdge(t.identifier, x, y)
+        startIfOnEdge(t.identifier, x, y, size: t.size, major: t.majorAxis, minor: t.minorAxis)
     } else {
         continueSlide(x, y)
     }
@@ -82,11 +83,18 @@ private let onTouches: MTContactCallbackFunction = { _, touches, count, _, _ in
 }
 
 // A finger we haven't decided about yet: did it land on an edge?
-private func startIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float) {
+private func startIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float,
+                           size: Float, major: Float, minor: Float) {
     if finger == Slide.ignoredFinger { return }
-    debugLog(String(format: "finger down at x=%.2f y=%.2f", x, y))
+    debugLog(String(format: "finger down at x=%.2f y=%.2f  size=%.2f  shape=%.1f x %.1f",
+                    x, y, size, major, minor))
     guard Prefs.live.enabled else {
         Slide.ignoredFinger = finger            // turned off: only corner taps still work
+        return
+    }
+    let onAnEdge = x >= 1 - Config.edgeWidth || x <= Config.edgeWidth || y <= Config.bottomEdgeHeight
+    if onAnEdge && looksLikePalm(size: size) {
+        Slide.ignoredFinger = finger
         return
     }
 
@@ -102,6 +110,22 @@ private func startIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float) {
     } else {
         Slide.ignoredFinger = finger            // started in the middle: normal trackpad use
     }
+}
+
+// Palm rejection: too big for a finger, or right after typing (when palms brush the trackpad)
+private func looksLikePalm(size: Float) -> Bool {
+    if Config.maxTouchSize > 0 && size > Config.maxTouchSize {
+        debugLog(String(format: "  ignored: touch size %.2f is bigger than a finger (palm?)", size))
+        return true
+    }
+    if Config.ignoreEdgesAfterTyping > 0 {
+        let sinceKey = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+        if sinceKey < Config.ignoreEdgesAfterTyping {
+            debugLog(String(format: "  ignored: you typed %.1f s ago (palm?)", sinceKey))
+            return true
+        }
+    }
+    return false
 }
 
 private func startLevelSlide(_ control: Control, _ finger: Int32, _ y: Float) {

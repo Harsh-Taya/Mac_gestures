@@ -11,6 +11,10 @@ enum Config {
     static let fingerSmoothing: Float = 0.35        // 0...1: lower = smoother but slightly laggier
     static let slideStartDistance: Float = 0.02     // an edge touch must move this far before the level changes
                                                     // (so taps and corner double taps never nudge it)
+    static let ignoreEdgesAfterTyping: Double = 0.8 // ignore edge and bottom slides this many seconds after a key
+                                                    // press, when palms tend to brush the trackpad (0 = off)
+    static let maxTouchSize: Float = 0              // ignore touches bigger than this (palms); 0 = off.
+                                                    // Run with --debug to see each touch's size and pick a value.
     static let minStep: Float = 0.002               // skip changes smaller than 0.2%
     static let showVolumeHUD = true                 // show macOS's own volume popup during right-edge slides
     static let showBrightnessHUD = true             // show macOS's own brightness popup during left-edge slides
@@ -22,6 +26,8 @@ enum Config {
     static let switcherStepWidth: Float = 0.07      // pad width per app at speed 1x (speed is set in the control panel)
     static let switcherDirection: Float = -1        // -1: drag the globe like a page; 1: the opposite
     static let switcherLivePreviews = true          // window previews (needs Screen Recording permission)
+    static let previewsOnlyWhenSwitcherOpens = true // take pictures only when the switcher opens, so macOS's
+                                                    // screen-recording dot only shows then (false = keep fresher)
     static let switcherOnlyAppsWithWindows = true   // hide apps whose windows you've all closed
     static let previewRefreshInterval: Double = 5   // seconds between pictures of the app you're in
     static let previewSweepInterval: Double = 20    // seconds between background pictures of other apps
