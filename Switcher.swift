@@ -105,10 +105,10 @@ private var pendingRotation: Double? = nil
             hideWindow()
             if let app = chosen { activate(app) }
 
-            // Now photograph apps with no picture or an old one, ready for next time
+            // Now photograph the switcher's apps that have no picture or an old one, ready for next time
             if Config.previewsOnlyWhenSwitcherOpens {
                 try? await Task.sleep(nanoseconds: 400_000_000)
-                WindowPreviews.sweep(limit: 100)
+                WindowPreviews.sweep(limit: 100, only: apps.map { $0.processIdentifier })
             }
         }
     }

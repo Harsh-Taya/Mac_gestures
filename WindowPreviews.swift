@@ -23,6 +23,7 @@ import ScreenCaptureKit
 
     private static var shots: [pid_t: Shot] = [:]           // last good picture of each app
     private static var inFlight = Set<pid_t>()               // being photographed right now
+    private static var blankAt: [pid_t: Date] = [:]          // last time an app's picture came out black
     private static let maxPreviewWidth: CGFloat = 1200       // pixels: about 2x the front card's width
 
     static func cached(_ pid: pid_t) -> NSImage? { shots[pid]?.image }
@@ -87,13 +88,19 @@ import ScreenCaptureKit
         capture(pids: [pid])
     }
 
-    // Photograph apps that have no picture (and, unless onlyMissing, ones whose picture is old)
-    static func sweep(limit: Int, onlyMissing: Bool = false,
+    // Photograph apps that have no picture (and, unless onlyMissing, ones whose picture is old).
+    // only: limit it to these apps (e.g. the ones in the switcher). Apps whose last picture came
+    // out black (closed or covered window) aren't retried for a while.
+    static func sweep(limit: Int, onlyMissing: Bool = false, only: [pid_t]? = nil,
                       onImage: (@MainActor (pid_t, NSImage) -> Void)? = nil) {
         let now = Date()
-        let pids = NSWorkspace.shared.runningApplications
+        let pids = (only ?? NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && !$0.isTerminated }
-            .map { $0.processIdentifier }
+            .map { $0.processIdentifier })
+            .filter { pid in
+                guard let failed = blankAt[pid] else { return true }
+                return now.timeIntervalSince(failed) > Config.previewMaxAge
+            }
         let missing = pids.filter { shots[$0] == nil }
         let old = onlyMissing ? [] : pids.filter {
             guard let shot = shots[$0] else { return false }
@@ -145,9 +152,11 @@ import ScreenCaptureKit
                     guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter,
                                                                               configuration: config) else { continue }
                     guard looksComplete(cg) else {
+                        blankAt[pid] = Date()
                         debugLog("picture of \(appName) came out (partly) black, keeping the last good one")
                         continue
                     }
+                    blankAt[pid] = nil
                     let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
                     shots[pid] = Shot(image: image, taken: Date())
                     debugLog("got a picture of \(appName) (\(cg.width)x\(cg.height))")
