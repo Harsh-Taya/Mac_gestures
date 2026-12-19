@@ -17,7 +17,7 @@ enum Config {
     // App switcher (slide sideways along the bottom edge)
     static let bottomEdgeHeight: Float = 0.10       // the bottom strip is the lowest 10% of the pad
     static let switcherStartDistance: Float = 0.03  // how far the finger must move before deciding
-    static let switcherStepWidth: Float = 0.12      // slide this much of the pad's width to move one app
+    static let switcherStepWidth: Float = 0.07      // slide this much of the pad's width to move one app (smaller = faster)
     static let switcherDirection: Float = -1        // -1: drag the globe like a page; 1: the opposite
     static let switcherLivePreviews = true          // window previews (needs Screen Recording permission)
     static let switcherBlurBackground = true        // blur the whole screen behind the globe
