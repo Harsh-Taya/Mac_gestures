@@ -22,6 +22,13 @@ enum Settings {
                                               // (make it negative if up/down feels reversed)
     static let fingerSmoothing: Float = 0.35  // 0...1: lower = smoother but slightly laggier
     static let minStep: Float = 0.002         // skip volume changes smaller than 0.2%
+
+    // Run with  ./EdgeVolume --debug  to print what the app sees and does
+    static let debug = CommandLine.arguments.contains("--debug")
+}
+
+func log(_ message: String) {
+    if Settings.debug { print("[debug] " + message) }
 }
 
 // MARK: - Shared state
@@ -35,6 +42,7 @@ enum State {
     static var target: Float = 0            // volume we want
     static var lastSent: Float = 0          // volume we last asked for
     static var outputDevice: AudioDeviceID = 0
+    static var frames = 0                   // how many trackpad updates we've received
 
     // Shared between the trackpad thread and the audio thread (protected by lock)
     static let lock = NSLock()
@@ -77,7 +85,8 @@ func setVolume(_ v: Float, on dev: AudioDeviceID) {
     var vol = Float32(v)
     var addr = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
                        kAudioDevicePropertyScopeOutput)
-    AudioObjectSetPropertyData(dev, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &vol)
+    let err = AudioObjectSetPropertyData(dev, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &vol)
+    if err != noErr { print("Could not set volume (CoreAudio error \(err))") }
 }
 
 // Ask for a new volume. If a change is already waiting, just replace its value,
@@ -95,6 +104,7 @@ func requestVolume(_ v: Float, on dev: AudioDeviceID) {
         State.pendingValue = nil
         State.lock.unlock()
         guard let value = value else { return }
+        log("setting volume to \(Int((value * 100).rounded()))%")
         setVolume(value, on: dev)
         DispatchQueue.main.async { showVolume(value) }
     }
@@ -103,6 +113,10 @@ func requestVolume(_ v: Float, on dev: AudioDeviceID) {
 // MARK: - Trackpad callback (called ~100 times per second while fingers are on the pad)
 
 let onTouches: MTContactCallbackFunction = { _, touches, count, _, _ in
+    State.frames += 1
+    if State.frames == 1 { log("trackpad data is arriving") }
+    if State.frames % 500 == 0 { log("still receiving trackpad data (\(State.frames) updates)") }
+
     // Only react when exactly one finger is on the pad
     guard count == 1, let p = touches as UnsafeMutablePointer<MTTouch>? else {
         State.activeFinger = -1
@@ -123,7 +137,9 @@ let onTouches: MTContactCallbackFunction = { _, touches, count, _, _ in
     // A finger we haven't decided about yet: did it land on the right edge?
     if t.identifier != State.activeFinger {
         if t.identifier == State.ignoredFinger { return 0 }
+        log(String(format: "finger down at x=%.2f y=%.2f", x, y))
         if x >= Settings.edgeStart, let dev = defaultOutputDevice(), let v = getVolume(dev) {
+            log("edge slide started, volume is \(Int((v * 100).rounded()))%")
             State.activeFinger = t.identifier
             State.outputDevice = dev
             State.smoothY = y
@@ -131,6 +147,7 @@ let onTouches: MTContactCallbackFunction = { _, touches, count, _, _ in
             State.target = v
             State.lastSent = v
         } else {
+            if x >= Settings.edgeStart { log("on the edge, but couldn't read the volume of this sound output") }
             State.ignoredFinger = t.identifier   // started elsewhere: normal trackpad use
         }
         return 0
@@ -174,9 +191,18 @@ func startTrackpad() {
         return
     }
     State.device = device                  // keep it alive
+    log("trackpad found, registering for touch updates")
     registerCallback(device, onTouches)
     startDevice(device, 0)
     print("Listening to the trackpad. Slide one finger along the right edge.")
+    if Settings.debug {
+        // If no touch data shows up within 5 seconds of starting, say so
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            if State.frames == 0 {
+                print("[debug] no trackpad data in 5 seconds. Did you touch the trackpad?")
+            }
+        }
+    }
 }
 
 // MARK: - Menu bar item
@@ -209,6 +235,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 // MARK: - Start the app (menu bar only, no Dock icon)
+
+setbuf(stdout, nil)    // print messages immediately
+print("EdgeVolume starting" + (Settings.debug ? " (debug mode)" : ""))
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
