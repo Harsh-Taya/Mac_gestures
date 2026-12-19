@@ -18,6 +18,7 @@ private enum Slide {
     static var frames = 0                   // how many trackpad updates we've received
 
     static func reset() {
+        if activeFinger != -1 { CursorLock.slideEnded() }
         activeFinger = -1
         ignoredFinger = -1
     }
@@ -85,6 +86,7 @@ private func startSlideIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float) {
     }
 
     debugLog("\(control.name) slide started at \(pct(v))")
+    CursorLock.slideStarted()
     Slide.activeFinger = finger
     Slide.control = control
     Slide.smoothY = y
@@ -95,6 +97,7 @@ private func startSlideIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float) {
 
 // The finger is sliding: smooth out wobble, then move the level with it
 private func continueSlide(_ y: Float) {
+    CursorLock.slideMoved()
     Slide.smoothY += (y - Slide.smoothY) * Config.fingerSmoothing
     let dy = Slide.smoothY - Slide.lastY
     Slide.lastY = Slide.smoothY

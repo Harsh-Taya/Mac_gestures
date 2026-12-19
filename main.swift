@@ -7,6 +7,7 @@
 //   Volume.swift        system volume (CoreAudio)
 //   Brightness.swift    built-in screen brightness (DisplayServices)
 //   SystemHUD.swift     macOS's own volume/brightness popup (OSD)
+//   CursorLock.swift    keeps the pointer still during a slide
 //   ControlPanel.swift  menu bar icon + glass panel
 //   PrivateFrameworks.h C definitions for the private frameworks
 //
@@ -49,6 +50,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    // Never leave the pointer frozen if the app quits in the middle of a slide
+    func applicationWillTerminate(_ notification: Notification) {
+        CursorLock.slideEnded()
     }
 }
 

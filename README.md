@@ -66,6 +66,7 @@ In `Config.swift`:
 | `minStep` | `0.002` | Changes smaller than 0.2% are skipped. |
 | `showVolumeHUD` | `true` | Show macOS's own volume popup during right-edge slides. |
 | `showBrightnessHUD` | `true` | Show macOS's own brightness popup during left-edge slides. |
+| `freezePointerDuringSlides` | `true` | Keep the pointer still while you slide on an edge. |
 
 Rebuild (or run `./install.sh` again) after changing a setting.
 
@@ -80,6 +81,7 @@ Rebuild (or run `./install.sh` again) after changing a setting.
 | `Volume.swift` | System volume (CoreAudio) |
 | `Brightness.swift` | Built-in screen brightness (DisplayServices) |
 | `SystemHUD.swift` | macOS's own volume/brightness popup (OSD) |
+| `CursorLock.swift` | Keeps the pointer still during a slide |
 | `ControlPanel.swift` | Menu bar icon and glass panel |
 | `PrivateFrameworks.h` | C definitions for the private frameworks |
 
@@ -89,13 +91,13 @@ Rebuild (or run `./install.sh` again) after changing a setting.
 2. **Spotting the gesture.** If exactly one finger lands in an edge strip, that finger controls the volume (right) or brightness (left) until it lifts. Touches that start anywhere else are ignored.
 3. **Changing the level.** The finger's height is smoothed and turned into a level. Volume is set through CoreAudio. Brightness is set through Apple's private `DisplayServices` framework. Both happen on a background thread, and only the newest value is sent, so slow calls never pile up.
 4. **The system popup.** Setting the volume or brightness in code doesn't show macOS's popup, and there's no public way to show it. So the app asks Apple's private `OSD` framework to show it directly, at the exact level. Panel sliders don't show it, the same way Control Center's sliders don't.
-5. **The panel.** Built with SwiftUI inside a borderless window. The glass is an `NSVisualEffectView`, which blurs whatever is behind the window, with rounded corners and a thin light border. Panel sliders and edge slides use the same code path, so they stay in sync.
-6. **Staying connected.** After the Mac wakes from sleep, the app reconnects to the trackpad, because the connection can go quiet during sleep.
+5. **Keeping the pointer still.** macOS also sees the sliding finger as normal trackpad movement. When a slide starts, the app disconnects the trackpad from the pointer (`CGAssociateMouseAndMouseCursorPosition`) and reconnects it when the finger lifts. If the pointer drifts anyway, it's put back where it was. Both are public CoreGraphics functions, so no extra permission is needed.
+6. **The panel.** Built with SwiftUI inside a borderless window. The glass is an `NSVisualEffectView`, which blurs whatever is behind the window, with rounded corners and a thin light border. Panel sliders and edge slides use the same code path, so they stay in sync.
+7. **Staying connected.** After the Mac wakes from sleep, the app reconnects to the trackpad, because the connection can go quiet during sleep.
 
 ## Limitations
 
 - **Private frameworks.** Apple doesn't support `MultitouchSupport`, `DisplayServices` or `OSD`. A macOS update could break them, and apps that use them can't go on the Mac App Store.
-- **The cursor still moves** while you slide, because macOS also sees the touch as normal trackpad input.
 - **Some audio outputs can't be controlled.** Certain HDMI monitors don't allow software volume control. The menu bar shows "Vol --" then.
 - **Auto-brightness can undo your change.** If "Automatically adjust brightness" is on in System Settings > Displays, macOS may slowly move brightness back.
 - **Only the default trackpad.** If you use both the built-in trackpad and a Magic Trackpad, only one of them is read.
@@ -104,4 +106,3 @@ Rebuild (or run `./install.sh` again) after changing a setting.
 
 - Brightness for external monitors
 - Corner tap for play/pause
-- Stop the cursor moving during an edge slide

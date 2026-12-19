@@ -12,6 +12,7 @@ enum Config {
     static let minStep: Float = 0.002               // skip changes smaller than 0.2%
     static let showVolumeHUD = true                 // show macOS's own volume popup during right-edge slides
     static let showBrightnessHUD = true             // show macOS's own brightness popup during left-edge slides
+    static let freezePointerDuringSlides = true     // keep the pointer still while you slide on an edge
 
     // Run with  ./MacGestures --debug  to print what the app sees and does
     static let debug = CommandLine.arguments.contains("--debug")
