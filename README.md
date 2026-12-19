@@ -2,23 +2,43 @@
 
 Control your Mac with trackpad edge gestures.
 
-The first gesture is **EdgeVolume**: put one finger on the right edge of the trackpad and slide it up or down to change the volume. The current level shows in the menu bar.
+- **Right edge:** put one finger on the right edge of the trackpad and slide up or down to change the **volume**.
+- **Left edge:** do the same on the left edge to change the **screen brightness**.
+
+- **Control panel:** click the menu bar icon for a frosted-glass panel, styled like Control Center, with a Display slider and a Sound slider. Click anywhere else to close it.
+
+While you slide on an edge, macOS's own volume or brightness popup appears, the same one the keyboard keys show. It works whichever app you're using, because it reads the trackpad directly.
 
 ## Requirements
 
 - A Mac with a built-in trackpad or a Magic Trackpad
 - Apple's command line tools (they include the Swift compiler). Check with `swiftc --version`. If that fails, run `xcode-select --install`.
+- Brightness works on the Mac's **built-in screen** only. External monitors aren't supported yet.
 
-## Build and run
+## Install (runs in the background, starts at login)
 
 ```
 git clone https://github.com/Harsh-Taya/Mac_gestures.git
 cd Mac_gestures
-swiftc -swift-version 5 -import-objc-header MTBridge.h main.swift -o EdgeVolume
-./EdgeVolume
+./install.sh
 ```
 
-"Vol 45%" (or your current level) appears in the menu bar. To quit, click it and choose **Quit EdgeVolume**, or press Ctrl + C in Terminal.
+This builds the app, copies it to `~/Library/Application Support/MacGestures/`, and sets it to start every time you log in. If it ever crashes, macOS restarts it. If you choose **Quit** in the panel, it stays off until your next login.
+
+- Messages and errors go to `~/Library/Logs/MacGestures.log`
+- After changing the code, run `./install.sh` again to install the new version
+- To remove it: `./uninstall.sh`
+
+## Build and run by hand (for testing)
+
+```
+swiftc -swift-version 5 -import-objc-header PrivateFrameworks.h *.swift -o MacGestures
+./MacGestures
+```
+
+Add `--debug` to print each step: touch data arriving, where your finger landed, when a slide starts, and each level change. To stop it, click the menu bar icon and choose **Quit** in the panel, or press Ctrl + C in Terminal.
+
+If the installed copy is running, stop it first with `./uninstall.sh` so two copies don't fight.
 
 ### What the build command means
 
@@ -26,38 +46,62 @@ swiftc -swift-version 5 -import-objc-header MTBridge.h main.swift -o EdgeVolume
 |---|---|
 | `swiftc` | The Swift compiler |
 | `-swift-version 5` | Use Swift 5 rules (Swift 6 rejects how this code shares data between threads) |
-| `-import-objc-header MTBridge.h` | Lets Swift use the C definitions in `MTBridge.h` |
-| `main.swift` | The code to compile |
-| `-o EdgeVolume` | Name of the finished program |
+| `-import-objc-header PrivateFrameworks.h` | Lets Swift use the C definitions in `PrivateFrameworks.h` |
+| `*.swift` | All the Swift files in the folder |
+| `-o MacGestures` | Name of the finished program |
+
+`install.sh` also adds `-O`, which tells the compiler to optimize for speed.
 
 ## Settings
 
-At the top of `main.swift`:
+In `Config.swift`:
 
 | Setting | Default | What it does |
 |---|---|---|
-| `edgeStart` | `0.92` | A slide must start in the right-most 8% of the pad. Lower it to make the strip wider. |
-| `sensitivity` | `1.0` | Sliding the full pad height changes the volume by 100%. Make it negative to flip direction. |
+| `edgeWidth` | `0.08` | Each edge strip is the outer 8% of the pad. Raise it to make the strips wider. |
+| `volumeSensitivity` | `1.0` | Sliding the full pad height changes the volume by 100%. Make it negative to flip direction. |
+| `brightnessSensitivity` | `1.0` | The same, for brightness. |
+| `minBrightness` | `0.03` | Lowest brightness a slide can set. Brightness 0 can turn the screen off completely. |
 | `fingerSmoothing` | `0.35` | Between 0 and 1. Lower is smoother but slightly slower to respond. |
-| `minStep` | `0.002` | Volume changes smaller than 0.2% are skipped. |
+| `minStep` | `0.002` | Changes smaller than 0.2% are skipped. |
+| `showVolumeHUD` | `true` | Show macOS's own volume popup during right-edge slides. |
+| `showBrightnessHUD` | `true` | Show macOS's own brightness popup during left-edge slides. |
 
-Rebuild after changing a setting.
+Rebuild (or run `./install.sh` again) after changing a setting.
+
+## Files
+
+| File | Job |
+|---|---|
+| `main.swift` | Starts the app. Nothing else. |
+| `Config.swift` | Settings you can tweak |
+| `Trackpad.swift` | Reads fingers and spots edge slides |
+| `Levels.swift` | The single path every change goes through, and the levels the panel shows |
+| `Volume.swift` | System volume (CoreAudio) |
+| `Brightness.swift` | Built-in screen brightness (DisplayServices) |
+| `SystemHUD.swift` | macOS's own volume/brightness popup (OSD) |
+| `ControlPanel.swift` | Menu bar icon and glass panel |
+| `PrivateFrameworks.h` | C definitions for the private frameworks |
 
 ## How it works
 
 1. **Reading fingers.** Apple's public APIs only report touches inside your own app's window. To see every finger anywhere, the app loads Apple's private `MultitouchSupport` framework, which reports each finger's position (0 to 1 across the pad) about 100 times a second. `MTBridge.h` describes that framework's data so Swift can read it.
-2. **Spotting the gesture.** If exactly one finger lands in the right edge strip, that finger controls the volume until it lifts. Touches that start anywhere else are ignored.
-3. **Changing the volume.** The finger's height is smoothed, turned into a volume level, and sent to macOS through CoreAudio on a background thread. Only the newest value is sent, so slow audio calls never pile up.
+2. **Spotting the gesture.** If exactly one finger lands in an edge strip, that finger controls the volume (right) or brightness (left) until it lifts. Touches that start anywhere else are ignored.
+3. **Changing the level.** The finger's height is smoothed and turned into a level. Volume is set through CoreAudio. Brightness is set through Apple's private `DisplayServices` framework. Both happen on a background thread, and only the newest value is sent, so slow calls never pile up.
+4. **The system popup.** Setting the volume or brightness in code doesn't show macOS's popup, and there's no public way to show it. So the app asks Apple's private `OSD` framework to show it directly, at the exact level. Panel sliders don't show it, the same way Control Center's sliders don't.
+5. **The panel.** Built with SwiftUI inside a borderless window. The glass is an `NSVisualEffectView`, which blurs whatever is behind the window, with rounded corners and a thin light border. Panel sliders and edge slides use the same code path, so they stay in sync.
+6. **Staying connected.** After the Mac wakes from sleep, the app reconnects to the trackpad, because the connection can go quiet during sleep.
 
 ## Limitations
 
-- **Private framework.** Apple doesn't support `MultitouchSupport`. A macOS update could break it, and apps that use it can't go on the Mac App Store.
+- **Private frameworks.** Apple doesn't support `MultitouchSupport`, `DisplayServices` or `OSD`. A macOS update could break them, and apps that use them can't go on the Mac App Store.
 - **The cursor still moves** while you slide, because macOS also sees the touch as normal trackpad input.
-- **Some outputs can't be controlled.** Certain HDMI monitors don't allow software volume control. The menu bar shows "Vol --" then.
-- It only runs while it's open. Starting it automatically at login is planned.
+- **Some audio outputs can't be controlled.** Certain HDMI monitors don't allow software volume control. The menu bar shows "Vol --" then.
+- **Auto-brightness can undo your change.** If "Automatically adjust brightness" is on in System Settings > Displays, macOS may slowly move brightness back.
+- **Only the default trackpad.** If you use both the built-in trackpad and a Magic Trackpad, only one of them is read.
 
 ## Ideas
 
-- Start automatically at login
-- Left edge for screen brightness
+- Brightness for external monitors
 - Corner tap for play/pause
+- Stop the cursor moving during an edge slide
