@@ -42,8 +42,29 @@ enum Config {
     static let debug = CommandLine.arguments.contains("--debug")
 }
 
+// In debug mode, every message is also written to debug.log in the folder you started the app
+// from, so it can be read without copying it out of Terminal. A new file is started each run.
+private let debugFile: FileHandle? = {
+    guard Config.debug else { return nil }
+    let path = FileManager.default.currentDirectoryPath + "/debug.log"
+    FileManager.default.createFile(atPath: path, contents: nil)
+    return FileHandle(forWritingAtPath: path)
+}()
+private let debugFileLock = NSLock()
+private let debugTime: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm:ss.SSS"
+    return f
+}()
+
 func debugLog(_ message: String) {
-    if Config.debug { print("[debug] " + message) }
+    guard Config.debug else { return }
+    print("[debug] " + message)
+    debugFileLock.lock()
+    defer { debugFileLock.unlock() }
+    if let data = (debugTime.string(from: Date()) + " " + message + "\n").data(using: .utf8) {
+        debugFile?.write(data)
+    }
 }
 
 func pct(_ v: Float) -> String { "\(Int((v * 100).rounded()))%" }

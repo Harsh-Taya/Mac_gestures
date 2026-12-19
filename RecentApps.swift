@@ -19,6 +19,20 @@ enum RecentApps {
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             moveToFront(app.processIdentifier)
         }
+
+        // Learn which hidden windows are closed while their desktop is in view: every 10 seconds
+        // while you're using the Mac, and just after you switch desktops.
+        guard Config.switcherOnlyAppsWithWindows else { return }
+        Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
+            guard let anyInput = CGEventType(rawValue: UInt32.max) else { return }
+            let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+            if idle < Config.previewPauseWhenIdle { appsWithWindows() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { appsWithWindows() }
+        }
     }
 
     // Normal apps (the ones with a Dock icon): the current app first, then most recently used.
@@ -80,44 +94,93 @@ enum RecentApps {
         return NSWorkspace.shared.frontmostApplication?.processIdentifier
     }
 
+    // Windows known to be closed (kept hidden by their app). Learned while their desktop was in
+    // view: the window wasn't visible there and its app reported no windows through Accessibility.
+    // Forgotten as soon as the window shows up on screen again.
+    private static var closedWindows = Set<Int>()
+
     // Apps that have at least one real open window.
     // Some apps keep a closed window around, just hidden, so "macOS lists a window" isn't enough:
-    //   1. a window counts if it's placed on one of your desktops (this one, another one, or full screen)
-    //   2. otherwise, ask the app through Accessibility; that also catches minimised windows
-    private static func appsWithWindows() -> Set<pid_t> {
+    //   1. visible on screen right now                          -> open
+    //   2. on another desktop (or full screen), unless it's
+    //      a window already known to be closed                  -> open
+    //   3. on your current desktop but not visible: minimised or closed-and-hidden, so ask the app
+    //      through Accessibility. Apps list minimised windows there, not closed ones. Windows of
+    //      apps that say "no windows" are remembered as closed, for when you're on another desktop.
+    @discardableResult
+    static func appsWithWindows() -> Set<pid_t> {
         let options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
         guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
-        var pids = Set<pid_t>()
-        var candidates = Set<pid_t>()
+        struct Candidate { let pid: pid_t; let id: Int; let onScreen: Bool }
+        var candidates: [Candidate] = []
         for w in windows {
             guard (w[kCGWindowLayer as String] as? Int) == 0,
                   let pid = w[kCGWindowOwnerPID as String] as? pid_t,
-                  let number = w[kCGWindowNumber as String] as? Int,
+                  let id = w[kCGWindowNumber as String] as? Int,
                   (w[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = w[kCGWindowBounds as String] as? [String: Any],
                   (bounds["Width"] as? Double ?? 0) > 100,
                   (bounds["Height"] as? Double ?? 0) > 100
             else { continue }
-            if pids.contains(pid) { continue }
-            candidates.insert(pid)
             let onScreen = (w[kCGWindowIsOnscreen as String] as? Bool) ?? false
-            if onScreen || Spaces.isOnADesktop(windowID: number) {
-                pids.insert(pid)
+            candidates.append(Candidate(pid: pid, id: id, onScreen: onScreen))
+        }
+        closedWindows.formIntersection(candidates.map { $0.id })    // forget windows that are gone
+
+        var open = Set<pid_t>()
+        // 1. Visible now (and no longer closed, if it was)
+        for c in candidates where c.onScreen {
+            open.insert(c.pid)
+            closedWindows.remove(c.id)
+        }
+
+        // 2. On another desktop. The desktops you're looking at are the ones visible windows are on.
+        let visibleDesktops = Spaces.of(windowIDs: candidates.filter { $0.onScreen }.map { $0.id })
+        if Config.debug {
+            debugLog("window check: \(candidates.count) windows, \(open.count) apps visible, desktops in view: \(visibleDesktops.sorted()), known closed: \(closedWindows.count)")
+        }
+        var hiddenHere: [pid_t: [Int]] = [:]        // not visible, on a desktop in view (or none)
+        for c in candidates where !c.onScreen {
+            let desktops = Spaces.of(windowIDs: [c.id])
+            let elsewhere = !desktops.isEmpty && !visibleDesktops.isEmpty && desktops.isDisjoint(with: visibleDesktops)
+            if elsewhere {
+                if closedWindows.contains(c.id) {
+                    debugLog("  \(name(c.pid) ?? "?"): window \(c.id) on desktop \(desktops.sorted()) -> known closed")
+                } else if !open.contains(c.pid) {
+                    open.insert(c.pid)
+                    debugLog("  \(name(c.pid) ?? "?"): window \(c.id) on desktop \(desktops.sorted()) -> another desktop, open")
+                }
+            } else {
+                hiddenHere[c.pid, default: []].append(c.id)
             }
         }
-        // Minimised windows aren't on a desktop; Accessibility still lists them
+
+        // 3. Ask those apps directly
         if AXIsProcessTrusted() {
-            for pid in candidates.subtracting(pids) where hasAccessibilityWindow(pid) {
-                pids.insert(pid)
+            for (pid, ids) in hiddenHere {
+                let has = hasAccessibilityWindow(pid)
+                if has {
+                    open.insert(pid)
+                } else {
+                    closedWindows.formUnion(ids)     // remember: these are closed
+                }
+                if !open.contains(pid) || has {
+                    debugLog("  \(name(pid) ?? "?"): \(ids.count) hidden window(s) here, Accessibility says \(has ? "it has a window -> open" : "no windows -> closed")")
+                }
             }
+        } else {
+            debugLog("  no Accessibility permission: can't tell minimised from closed")
         }
-        return pids
+        return open
     }
 
+    // Does the app report any window (open or minimised) through Accessibility?
+    // Each question gives up after a quarter of a second, so a slow app can't freeze the ring.
     private static func hasAccessibilityWindow(_ pid: pid_t) -> Bool {
         let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
               let windows = value as? [AXUIElement] else { return false }
@@ -135,8 +198,8 @@ enum RecentApps {
 }
 
 // Which desktop (Space) a window is on. macOS has no public way to ask this, so it uses the
-// private SkyLight functions that window managers use. If they're missing, it answers "no"
-// and the Accessibility check is used instead.
+// private SkyLight functions that window managers use. If they're missing, it answers
+// "unknown" and the Accessibility check is used instead.
 private enum Spaces {
     private typealias MainConnectionFn = @convention(c) () -> Int32
     private typealias SpacesForWindowsFn = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
@@ -149,14 +212,14 @@ private enum Spaces {
                 unsafeBitCast(spaces, to: SpacesForWindowsFn.self))
     }()
 
-    static func isOnADesktop(windowID: Int) -> Bool {
-        guard let fns = functions else { return false }
+    // The desktops (Spaces) the given windows are on, as IDs. Empty if unknown.
+    static func of(windowIDs: [Int]) -> Set<UInt64> {
+        guard !windowIDs.isEmpty, let fns = functions else { return [] }
         let (mainConnection, spacesForWindows) = fns
         let allSpaces: Int32 = 0x7
-        let ids = [NSNumber(value: windowID)] as CFArray
-        guard let result = spacesForWindows(mainConnection(), allSpaces, ids)?.takeRetainedValue() else {
-            return false
-        }
-        return CFArrayGetCount(result) > 0
+        let ids = windowIDs.map { NSNumber(value: $0) } as CFArray
+        guard let result = spacesForWindows(mainConnection(), allSpaces, ids)?.takeRetainedValue(),
+              let numbers = result as? [NSNumber] else { return [] }
+        return Set(numbers.map { $0.uint64Value })
     }
 }
