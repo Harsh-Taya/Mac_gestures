@@ -2,6 +2,13 @@
 //
 // Build:  swiftc -swift-version 5 -import-objc-header MTBridge.h main.swift -o EdgeVolume
 // Run:    ./EdgeVolume        (quit from its menu bar item)
+//
+// v2 (smoother):
+//  - finger position is smoothed, so small finger wobble doesn't make the volume jitter
+//  - the volume is changed on a separate thread, and only the newest value is sent,
+//    so slow audio calls can't pile up and cause lag
+//  - the sound device is looked up once per slide instead of ~100 times a second
+//  - tiny changes (under 0.2%) are skipped
 
 import Cocoa
 import CoreAudio
@@ -10,21 +17,35 @@ import AudioToolbox
 // MARK: - Settings you can tweak
 
 enum Settings {
-    static let edgeStart: Float = 0.92    // a slide must START in the right-most 8% of the pad
-    static let sensitivity: Float = 1.2   // sliding the full pad height changes volume by 120%
-                                          // (make it negative if up/down feels reversed)
+    static let edgeStart: Float = 0.92        // a slide must START in the right-most 8% of the pad
+    static let sensitivity: Float = 1.0       // sliding the full pad height changes volume by 100%
+                                              // (make it negative if up/down feels reversed)
+    static let fingerSmoothing: Float = 0.35  // 0...1: lower = smoother but slightly laggier
+    static let minStep: Float = 0.002         // skip volume changes smaller than 0.2%
 }
 
-// MARK: - Shared state (the trackpad callback runs on a background thread)
+// MARK: - Shared state
 
 enum State {
-    static var device: MTDeviceRef?
-    static var activeFinger: Int32 = -1    // finger currently controlling the volume
-    static var ignoredFinger: Int32 = -1   // finger that started away from the edge
+    // Used only on the trackpad thread
+    static var activeFinger: Int32 = -1     // finger currently controlling the volume
+    static var ignoredFinger: Int32 = -1    // finger that started away from the edge
+    static var smoothY: Float = 0           // smoothed finger height
     static var lastY: Float = 0
-    static var volume: Float = 0
+    static var target: Float = 0            // volume we want
+    static var lastSent: Float = 0          // volume we last asked for
+    static var outputDevice: AudioDeviceID = 0
+
+    // Shared between the trackpad thread and the audio thread (protected by lock)
+    static let lock = NSLock()
+    static var pendingValue: Float? = nil
+
+    static var device: MTDeviceRef?
     static var statusItem: NSStatusItem?
 }
+
+// Separate thread for talking to the audio system
+let audioQueue = DispatchQueue(label: "edgevolume.audio", qos: .userInteractive)
 
 // MARK: - System volume (CoreAudio)
 
@@ -43,8 +64,7 @@ func defaultOutputDevice() -> AudioDeviceID? {
     return err == noErr ? id : nil
 }
 
-func getVolume() -> Float? {
-    guard let dev = defaultOutputDevice() else { return nil }
+func getVolume(_ dev: AudioDeviceID) -> Float? {
     var vol = Float32(0)
     var size = UInt32(MemoryLayout<Float32>.size)
     var addr = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
@@ -53,15 +73,34 @@ func getVolume() -> Float? {
     return err == noErr ? vol : nil
 }
 
-func setVolume(_ v: Float) {
-    guard let dev = defaultOutputDevice() else { return }
+func setVolume(_ v: Float, on dev: AudioDeviceID) {
     var vol = Float32(v)
     var addr = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
                        kAudioDevicePropertyScopeOutput)
     AudioObjectSetPropertyData(dev, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &vol)
 }
 
-// MARK: - Trackpad callback (called ~100 times per second with every finger on the pad)
+// Ask for a new volume. If a change is already waiting, just replace its value,
+// so the audio thread only ever applies the newest one (no backlog, no lag).
+func requestVolume(_ v: Float, on dev: AudioDeviceID) {
+    State.lock.lock()
+    let alreadyQueued = (State.pendingValue != nil)
+    State.pendingValue = v
+    State.lock.unlock()
+    if alreadyQueued { return }
+
+    audioQueue.async {
+        State.lock.lock()
+        let value = State.pendingValue
+        State.pendingValue = nil
+        State.lock.unlock()
+        guard let value = value else { return }
+        setVolume(value, on: dev)
+        DispatchQueue.main.async { showVolume(value) }
+    }
+}
+
+// MARK: - Trackpad callback (called ~100 times per second while fingers are on the pad)
 
 let onTouches: MTContactCallbackFunction = { _, touches, count, _, _ in
     // Only react when exactly one finger is on the pad
@@ -84,24 +123,31 @@ let onTouches: MTContactCallbackFunction = { _, touches, count, _, _ in
     // A finger we haven't decided about yet: did it land on the right edge?
     if t.identifier != State.activeFinger {
         if t.identifier == State.ignoredFinger { return 0 }
-        if x >= Settings.edgeStart, let v = getVolume() {
+        if x >= Settings.edgeStart, let dev = defaultOutputDevice(), let v = getVolume(dev) {
             State.activeFinger = t.identifier
+            State.outputDevice = dev
+            State.smoothY = y
             State.lastY = y
-            State.volume = v
+            State.target = v
+            State.lastSent = v
         } else {
             State.ignoredFinger = t.identifier   // started elsewhere: normal trackpad use
         }
         return 0
     }
 
-    // This finger controls the volume: move the volume with the finger
-    let dy = y - State.lastY
-    State.lastY = y
-    State.volume = min(1, max(0, State.volume + dy * Settings.sensitivity))
-    setVolume(State.volume)
+    // This finger controls the volume. Smooth out finger wobble first.
+    State.smoothY += (y - State.smoothY) * Settings.fingerSmoothing
+    let dy = State.smoothY - State.lastY
+    State.lastY = State.smoothY
+    State.target = min(1, max(0, State.target + dy * Settings.sensitivity))
 
-    let v = State.volume
-    DispatchQueue.main.async { showVolume(v) }
+    let bigEnough = abs(State.target - State.lastSent) >= Settings.minStep
+    let hitEnd = (State.target == 0 || State.target == 1) && State.target != State.lastSent
+    if bigEnough || hitEnd {
+        State.lastSent = State.target
+        requestVolume(State.target, on: State.outputDevice)
+    }
     return 0
 }
 
@@ -152,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu
         State.statusItem = item
 
-        if let v = getVolume() {
+        if let dev = defaultOutputDevice(), let v = getVolume(dev) {
             showVolume(v)
         } else {
             item.button?.title = "Vol --"
