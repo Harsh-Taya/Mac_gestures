@@ -5,6 +5,7 @@ Control your Mac with trackpad edge gestures.
 - **Right edge:** put one finger on the right edge of the trackpad and slide up or down to change the **volume**.
 - **Left edge:** do the same on the left edge to change the **screen brightness**.
 
+- **Bottom edge:** put one finger on the bottom edge and slide **sideways** to open the app switcher: your open apps sit on an invisible globe, with live previews. The app in front is big, its two neighbours are smaller at the sides. Keep sliding to turn the globe, and lift your finger to switch to the app in front. A bottom-edge touch that moves up is treated as normal pointer use.
 - **Control panel:** click the menu bar icon for a frosted-glass panel, styled like Control Center, with a Display slider and a Sound slider. Click anywhere else to close it.
 
 While you slide on an edge, macOS's own volume or brightness popup appears, the same one the keyboard keys show. It works whichever app you're using, because it reads the trackpad directly.
@@ -67,6 +68,11 @@ In `Config.swift`:
 | `showVolumeHUD` | `true` | Show macOS's own volume popup during right-edge slides. |
 | `showBrightnessHUD` | `true` | Show macOS's own brightness popup during left-edge slides. |
 | `freezePointerDuringSlides` | `true` | Keep the pointer still while you slide on an edge. |
+| `bottomEdgeHeight` | `0.10` | The bottom strip is the lowest 10% of the pad. |
+| `switcherStartDistance` | `0.03` | How far a bottom-edge touch must move before it counts as sideways (switcher) or upwards (normal use). |
+| `switcherStepWidth` | `0.12` | Sliding this much of the pad's width moves the globe by one app. |
+| `switcherDirection` | `-1` | Which way the globe turns. Flip to `1` if it feels backwards. |
+| `switcherLivePreviews` | `true` | Show window previews on the cards. Needs Screen Recording permission. |
 
 Rebuild (or run `./install.sh` again) after changing a setting.
 
@@ -82,6 +88,10 @@ Rebuild (or run `./install.sh` again) after changing a setting.
 | `Brightness.swift` | Built-in screen brightness (DisplayServices) |
 | `SystemHUD.swift` | macOS's own volume/brightness popup (OSD) |
 | `CursorLock.swift` | Keeps the pointer still during a slide |
+| `Switcher.swift` | Bottom-edge app switcher: opens, turns, switches |
+| `GlobeView.swift` | The switcher's globe of cards |
+| `RecentApps.swift` | Open apps in most-recently-used order |
+| `WindowPreviews.swift` | Pictures of each app's window (ScreenCaptureKit) |
 | `ControlPanel.swift` | Menu bar icon and glass panel |
 | `PrivateFrameworks.h` | C definitions for the private frameworks |
 
@@ -92,14 +102,20 @@ Rebuild (or run `./install.sh` again) after changing a setting.
 3. **Changing the level.** The finger's height is smoothed and turned into a level. Volume is set through CoreAudio. Brightness is set through Apple's private `DisplayServices` framework. Both happen on a background thread, and only the newest value is sent, so slow calls never pile up.
 4. **The system popup.** Setting the volume or brightness in code doesn't show macOS's popup, and there's no public way to show it. So the app asks Apple's private `OSD` framework to show it directly, at the exact level. Panel sliders don't show it, the same way Control Center's sliders don't.
 5. **Keeping the pointer still.** macOS also sees the sliding finger as normal trackpad movement. When a slide starts, the app disconnects the trackpad from the pointer (`CGAssociateMouseAndMouseCursorPosition`) and reconnects it when the finger lifts. If the pointer drifts anyway, it's put back where it was. Both are public CoreGraphics functions, so no extra permission is needed.
-6. **The panel.** Built with SwiftUI inside a borderless window. The glass is an `NSVisualEffectView`, which blurs whatever is behind the window, with rounded corners and a thin light border. Panel sliders and edge slides use the same code path, so they stay in sync.
-7. **Staying connected.** After the Mac wakes from sleep, the app reconnects to the trackpad, because the connection can go quiet during sleep.
+6. **The app switcher.** A bottom-edge touch waits until it has moved a little: sideways opens the globe, upwards is left alone. The globe lists normal apps in most-recently-used order. Each card's preview is a small capture of the app's biggest window through ScreenCaptureKit; until it arrives (or without permission) the card shows the app icon. Lifting your finger activates the app in front.
+7. **The panel.** Built with SwiftUI inside a borderless window. The glass is an `NSVisualEffectView`, which blurs whatever is behind the window, with rounded corners and a thin light border. Panel sliders and edge slides use the same code path, so they stay in sync.
+8. **Staying connected.** After the Mac wakes from sleep, the app reconnects to the trackpad, because the connection can go quiet during sleep.
+
+## Permissions
+
+- **Screen Recording** is needed only for live previews in the app switcher. When you run the app from Terminal, macOS asks on behalf of Terminal. The installed copy asks for itself. Because each build gets a new temporary signature, macOS may ask again after you reinstall.
 
 ## Limitations
 
 - **Private frameworks.** Apple doesn't support `MultitouchSupport`, `DisplayServices` or `OSD`. A macOS update could break them, and apps that use them can't go on the Mac App Store.
 - **Some audio outputs can't be controlled.** Certain HDMI monitors don't allow software volume control. The menu bar shows "Vol --" then.
 - **Auto-brightness can undo your change.** If "Automatically adjust brightness" is on in System Settings > Displays, macOS may slowly move brightness back.
+- **Corners belong to the side edges.** A touch in the bottom-left or bottom-right corner starts a brightness or volume slide, not the switcher.
 - **Only the default trackpad.** If you use both the built-in trackpad and a Magic Trackpad, only one of them is read.
 
 ## Ideas

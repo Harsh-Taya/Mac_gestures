@@ -1,24 +1,47 @@
 // Trackpad.swift
-// Reads every finger on the trackpad (private MultitouchSupport framework)
-// and turns a one-finger slide on the left or right edge into a level change.
+// Reads every finger on the trackpad (private MultitouchSupport framework) and turns
+// one-finger edge slides into actions:
+//   left / right edge, up and down  -> brightness / volume
+//   bottom edge, sideways           -> app switcher globe
 
 import Foundation
 import CoreAudio
 
+private enum Mode {
+    case none
+    case level            // left/right edge slide
+    case switcherPending  // finger landed on the bottom edge; waiting to see if it moves sideways
+    case switcher         // globe is open
+}
+
 // State of the current slide. Only touched on the trackpad thread.
 private enum Slide {
+    static var mode: Mode = .none
     static var activeFinger: Int32 = -1     // finger currently doing a slide
-    static var ignoredFinger: Int32 = -1    // finger that started away from the edges
+    static var ignoredFinger: Int32 = -1    // finger that started somewhere we don't care about
     static var control: Control = .volume
-    static var smoothY: Float = 0           // smoothed finger height
+    static var startX: Float = 0
+    static var startY: Float = 0
+    static var smoothX: Float = 0           // smoothed finger position
+    static var smoothY: Float = 0
     static var lastY: Float = 0
     static var target: Float = 0            // level we want
     static var lastSent: Float = 0          // level we last asked for
     static var audioDevice: AudioDeviceID = 0
     static var frames = 0                   // how many trackpad updates we've received
 
-    static func reset() {
-        if activeFinger != -1 { CursorLock.slideEnded() }
+    // commit: true when the finger lifted normally, false when a second finger came down
+    static func end(commit: Bool) {
+        switch mode {
+        case .level:
+            CursorLock.slideEnded()
+        case .switcher:
+            CursorLock.slideEnded()
+            DispatchQueue.main.async { Switcher.finish(commit: commit) }
+        default:
+            break
+        }
+        mode = .none
         activeFinger = -1
         ignoredFinger = -1
     }
@@ -32,12 +55,12 @@ private let onTouches: MTContactCallbackFunction = { _, touches, count, _, _ in
 
     // Only react when exactly one finger is on the pad
     guard count == 1, let p = touches as UnsafeMutablePointer<MTTouch>? else {
-        Slide.reset()
+        Slide.end(commit: count == 0)
         return 0
     }
     let t = p.pointee
     guard t.state == 3 || t.state == 4 else {   // finger is lifting off
-        Slide.reset()
+        Slide.end(commit: true)
         return 0
     }
 
@@ -45,28 +68,34 @@ private let onTouches: MTContactCallbackFunction = { _, touches, count, _, _ in
     let y = t.normalized.position.y
 
     if t.identifier != Slide.activeFinger {
-        startSlideIfOnEdge(t.identifier, x, y)
+        if Slide.mode != .none { Slide.end(commit: true) }   // the old finger is gone
+        startIfOnEdge(t.identifier, x, y)
     } else {
-        continueSlide(y)
+        continueSlide(x, y)
     }
     return 0
 }
 
 // A finger we haven't decided about yet: did it land on an edge?
-private func startSlideIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float) {
+private func startIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float) {
     if finger == Slide.ignoredFinger { return }
     debugLog(String(format: "finger down at x=%.2f y=%.2f", x, y))
 
-    let control: Control
     if x >= 1 - Config.edgeWidth {
-        control = .volume
+        startLevelSlide(.volume, finger, y)
     } else if x <= Config.edgeWidth {
-        control = .brightness
+        startLevelSlide(.brightness, finger, y)
+    } else if y <= Config.bottomEdgeHeight {
+        Slide.mode = .switcherPending
+        Slide.activeFinger = finger
+        Slide.startX = x
+        Slide.startY = y
     } else {
         Slide.ignoredFinger = finger            // started in the middle: normal trackpad use
-        return
     }
+}
 
+private func startLevelSlide(_ control: Control, _ finger: Int32, _ y: Float) {
     // Read the current level so the slide starts from there
     var start: Float? = nil
     switch control {
@@ -87,6 +116,7 @@ private func startSlideIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float) {
 
     debugLog("\(control.name) slide started at \(pct(v))")
     CursorLock.slideStarted()
+    Slide.mode = .level
     Slide.activeFinger = finger
     Slide.control = control
     Slide.smoothY = y
@@ -95,9 +125,44 @@ private func startSlideIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float) {
     Slide.lastSent = v
 }
 
-// The finger is sliding: smooth out wobble, then move the level with it
-private func continueSlide(_ y: Float) {
-    CursorLock.slideMoved()
+private func continueSlide(_ x: Float, _ y: Float) {
+    switch Slide.mode {
+    case .level:
+        CursorLock.slideMoved()
+        continueLevelSlide(y)
+
+    case .switcherPending:
+        // Decide: sideways = open the globe, upwards = normal pointer use
+        let dx = x - Slide.startX
+        let dy = y - Slide.startY
+        let t = Config.switcherStartDistance
+        if abs(dy) > t && abs(dy) > abs(dx) {
+            debugLog("bottom-edge touch moved up: normal pointer use")
+            Slide.mode = .none
+            Slide.ignoredFinger = Slide.activeFinger
+            Slide.activeFinger = -1
+        } else if abs(dx) > t && abs(dx) > 2 * abs(dy) {
+            debugLog("app switcher opened")
+            CursorLock.slideStarted()
+            Slide.mode = .switcher
+            Slide.startX = x
+            Slide.smoothX = x
+            DispatchQueue.main.async { Switcher.open() }
+        }
+
+    case .switcher:
+        CursorLock.slideMoved()
+        Slide.smoothX += (x - Slide.smoothX) * Config.fingerSmoothing
+        let steps = (Slide.smoothX - Slide.startX) / Config.switcherStepWidth * Config.switcherDirection
+        Switcher.post(rotation: Double(steps))
+
+    case .none:
+        break
+    }
+}
+
+// The finger is sliding up/down an edge: smooth out wobble, then move the level with it
+private func continueLevelSlide(_ y: Float) {
     Slide.smoothY += (y - Slide.smoothY) * Config.fingerSmoothing
     let dy = Slide.smoothY - Slide.lastY
     Slide.lastY = Slide.smoothY
@@ -159,7 +224,7 @@ enum Trackpad {
         debugLog("trackpad found, registering for touch updates")
         register(dev, onTouches)
         startDevice(dev, 0)
-        print("Listening to the trackpad. Right edge = volume, left edge = brightness.")
+        print("Listening to the trackpad. Right edge = volume, left edge = brightness, bottom edge = app switcher.")
     }
 
     static func stop() {

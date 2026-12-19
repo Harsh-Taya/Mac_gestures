@@ -8,6 +8,10 @@
 //   Brightness.swift    built-in screen brightness (DisplayServices)
 //   SystemHUD.swift     macOS's own volume/brightness popup (OSD)
 //   CursorLock.swift    keeps the pointer still during a slide
+//   Switcher.swift      bottom-edge app switcher: opens, turns, switches
+//   GlobeView.swift     the switcher's globe of cards
+//   RecentApps.swift    open apps in most-recently-used order
+//   WindowPreviews.swift pictures of each app's window (ScreenCaptureKit)
 //   ControlPanel.swift  menu bar icon + glass panel
 //   PrivateFrameworks.h C definitions for the private frameworks
 //
@@ -23,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Brightness.load()
         SystemHUD.load()
+        RecentApps.start()
+        WindowPreviews.requestPermissionIfNeeded()
         controlPanel = ControlPanel()
 
         if Volume.outputDevice().flatMap(Volume.get) == nil {

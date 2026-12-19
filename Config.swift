@@ -14,6 +14,13 @@ enum Config {
     static let showBrightnessHUD = true             // show macOS's own brightness popup during left-edge slides
     static let freezePointerDuringSlides = true     // keep the pointer still while you slide on an edge
 
+    // App switcher (slide sideways along the bottom edge)
+    static let bottomEdgeHeight: Float = 0.10       // the bottom strip is the lowest 10% of the pad
+    static let switcherStartDistance: Float = 0.03  // how far the finger must move before deciding
+    static let switcherStepWidth: Float = 0.12      // slide this much of the pad's width to move one app
+    static let switcherDirection: Float = -1        // -1: drag the globe like a page; 1: the opposite
+    static let switcherLivePreviews = true          // window previews (needs Screen Recording permission)
+
     // Run with  ./MacGestures --debug  to print what the app sees and does
     static let debug = CommandLine.arguments.contains("--debug")
 }
