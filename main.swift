@@ -12,7 +12,11 @@
 //   CardRing.swift      the switcher's look: curved cards on a turning ring (SceneKit)
 //   RecentApps.swift    open apps in most-recently-used order
 //   WindowPreviews.swift pictures of each app's window (ScreenCaptureKit)
-//   ControlPanel.swift  menu bar icon + glass panel
+//   ControlPanel.swift  menu bar icon + glass panel (on/off, levels, speeds, corners)
+//   Corners.swift       double-tap corners and their actions
+//   Prefs.swift         settings changed in the panel, saved between runs
+//   Toast.swift         small on-screen messages
+//   ClickGuard.swift    stops corner double taps from also clicking (Accessibility)
 //   PrivateFrameworks.h C definitions for the private frameworks
 //
 // Build:    swiftc -swift-version 5 -import-objc-header PrivateFrameworks.h *.swift -o MacGestures
@@ -31,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WindowPreviews.start()
         controlPanel = ControlPanel()
         Switcher.prepare()
+        ClickGuard.start()
 
         if Volume.outputDevice().flatMap(Volume.get) == nil {
             print("This output device doesn't allow volume control (e.g. some HDMI monitors).")

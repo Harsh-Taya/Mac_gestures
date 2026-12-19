@@ -3,6 +3,7 @@
 // one-finger edge slides into actions:
 //   left / right edge, up and down  -> brightness / volume
 //   bottom edge, sideways           -> app switcher globe
+//   double tap in a corner          -> that corner's action (see Corners.swift)
 
 import Foundation
 import CoreAudio
@@ -25,6 +26,7 @@ private enum Slide {
     static var smoothX: Float = 0           // smoothed finger position
     static var smoothY: Float = 0
     static var lastY: Float = 0
+    static var levelMoving = false          // the edge finger has moved far enough to change the level
     static var target: Float = 0            // level we want
     static var lastSent: Float = 0          // level we last asked for
     static var audioDevice: AudioDeviceID = 0
@@ -55,17 +57,20 @@ private let onTouches: MTContactCallbackFunction = { _, touches, count, _, _ in
 
     // Only react when exactly one finger is on the pad
     guard count == 1, let p = touches as UnsafeMutablePointer<MTTouch>? else {
+        if count == 0 { CornerTaps.lifted() } else { CornerTaps.cancel() }
         Slide.end(commit: count == 0)
         return 0
     }
     let t = p.pointee
     guard t.state == 3 || t.state == 4 else {   // finger is lifting off
+        CornerTaps.lifted()
         Slide.end(commit: true)
         return 0
     }
 
     let x = t.normalized.position.x
     let y = t.normalized.position.y
+    CornerTaps.touch(t.identifier, x, y)
 
     if t.identifier != Slide.activeFinger {
         if Slide.mode != .none { Slide.end(commit: true) }   // the old finger is gone
@@ -80,6 +85,10 @@ private let onTouches: MTContactCallbackFunction = { _, touches, count, _, _ in
 private func startIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float) {
     if finger == Slide.ignoredFinger { return }
     debugLog(String(format: "finger down at x=%.2f y=%.2f", x, y))
+    guard Prefs.live.enabled else {
+        Slide.ignoredFinger = finger            // turned off: only corner taps still work
+        return
+    }
 
     if x >= 1 - Config.edgeWidth {
         startLevelSlide(.volume, finger, y)
@@ -119,6 +128,8 @@ private func startLevelSlide(_ control: Control, _ finger: Int32, _ y: Float) {
     Slide.mode = .level
     Slide.activeFinger = finger
     Slide.control = control
+    Slide.startY = y
+    Slide.levelMoving = false
     Slide.smoothY = y
     Slide.lastY = y
     Slide.target = v
@@ -153,7 +164,8 @@ private func continueSlide(_ x: Float, _ y: Float) {
     case .switcher:
         CursorLock.slideMoved()
         Slide.smoothX += (x - Slide.smoothX) * Config.fingerSmoothing
-        let steps = (Slide.smoothX - Slide.startX) / Config.switcherStepWidth * Config.switcherDirection
+        let stepWidth = Config.switcherStepWidth / max(Prefs.live.switcherSpeed, 0.01)
+        let steps = (Slide.smoothX - Slide.startX) / stepWidth * Config.switcherDirection
         Switcher.post(rotation: Double(steps))
 
     case .none:
@@ -163,12 +175,23 @@ private func continueSlide(_ x: Float, _ y: Float) {
 
 // The finger is sliding up/down an edge: smooth out wobble, then move the level with it
 private func continueLevelSlide(_ y: Float) {
+    // Ignore the small wobble of a finger that's just resting or tapping
+    if !Slide.levelMoving {
+        guard abs(y - Slide.startY) >= Config.slideStartDistance else { return }
+        Slide.levelMoving = true
+        Slide.smoothY = y                       // start changing from here, without a jump
+        Slide.lastY = y
+        debugLog("\(Slide.control.name) slide is moving")
+        return
+    }
     Slide.smoothY += (y - Slide.smoothY) * Config.fingerSmoothing
     let dy = Slide.smoothY - Slide.lastY
     Slide.lastY = Slide.smoothY
 
     let isVolume = (Slide.control == .volume)
-    let sensitivity = isVolume ? Config.volumeSensitivity : Config.brightnessSensitivity
+    let live = Prefs.live
+    let sensitivity = isVolume ? Config.volumeSensitivity * live.volumeSpeed
+                               : Config.brightnessSensitivity * live.brightnessSpeed
     let low: Float = isVolume ? 0 : Config.minBrightness
     Slide.target = min(1, max(low, Slide.target + dy * sensitivity))
 

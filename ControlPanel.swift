@@ -1,16 +1,19 @@
 // ControlPanel.swift
-// The menu bar icon and the frosted-glass panel it opens (styled like Control Center).
+// The menu bar icon and the frosted-glass panel it opens (styled like Control Center):
+// on/off switch, brightness and volume, slide speeds, and what each corner does.
 
 import Cocoa
 import SwiftUI
+import UniformTypeIdentifiers
 
-// MARK: - Panel contents (SwiftUI)
+// MARK: - Sliders and tiles (SwiftUI)
 
 // A thick Control Center style slider: white fill grows from the left, icon sits on the fill
 struct GlassSlider: View {
     @Binding var value: Double
     let icon: String
     let minimum: Double
+    var height: CGFloat = 26
     let onChange: (Double) -> Void
 
     @State private var dragging = false
@@ -29,7 +32,7 @@ struct GlassSlider: View {
                     .frame(width: fillWidth)
                     .shadow(color: Color.black.opacity(0.18), radius: 2, x: 0, y: 1)
                 Image(systemName: icon)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: h * 0.46, weight: .semibold))
                     .foregroundColor(Color.black.opacity(0.55))
                     .frame(width: h, height: h)
             }
@@ -54,18 +57,15 @@ struct GlassSlider: View {
             )
             .animation(dragging ? nil : .easeOut(duration: 0.18), value: value)
         }
-        .frame(height: 26)
+        .frame(height: height)
     }
 }
 
-// One rounded tile with a title, the percentage, and a slider
-struct LevelTile: View {
+// A rounded glass tile with a title
+struct Tile<Content: View>: View {
     let title: String
-    let icon: String
-    @Binding var value: Double
-    let available: Bool
-    let minimum: Double
-    let onChange: (Double) -> Void
+    let trailing: String
+    @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -73,13 +73,11 @@ struct LevelTile: View {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Text(available ? "\(Int((value * 100).rounded()))%" : "Not available")
+                Text(trailing)
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .foregroundColor(.secondary)
             }
-            GlassSlider(value: $value, icon: icon, minimum: minimum, onChange: onChange)
-                .disabled(!available)
-                .opacity(available ? 1 : 0.4)
+            content
         }
         .padding(12)
         .background(
@@ -93,18 +91,126 @@ struct LevelTile: View {
     }
 }
 
+// Brightness or volume: title, percentage, slider
+struct LevelTile: View {
+    let title: String
+    let icon: String
+    @Binding var value: Double
+    let available: Bool
+    let minimum: Double
+    let onChange: (Double) -> Void
+
+    var body: some View {
+        Tile(title: title, trailing: available ? "\(Int((value * 100).rounded()))%" : "Not available") {
+            GlassSlider(value: $value, icon: icon, minimum: minimum, onChange: onChange)
+                .disabled(!available)
+                .opacity(available ? 1 : 0.4)
+        }
+    }
+}
+
+// One speed row: label, small slider, "1.0×"
+struct SpeedRow: View {
+    let label: String
+    let icon: String
+    @Binding var speed: Double
+
+    // The slider is logarithmic so 1× sits in the middle: 0.25× ... 1× ... 3×
+    private var position: Binding<Double> {
+        let lo = Prefs.speedRange.lowerBound, hi = Prefs.speedRange.upperBound
+        return Binding(
+            get: { log(speed / lo) / log(hi / lo) },
+            set: { speed = lo * pow(hi / lo, $0) }
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 12))
+                .frame(width: 78, alignment: .leading)
+            GlassSlider(value: position, icon: icon, minimum: 0, height: 20) { _ in }
+            Text(String(format: "%.1f×", speed))
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundColor(.secondary)
+                .frame(width: 34, alignment: .trailing)
+        }
+    }
+}
+
+// One corner: arrow, name, and a menu to pick what a double tap does
+@MainActor struct CornerRow: View {
+    let corner: Corner
+    @ObservedObject var prefs = Prefs.shared
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: corner.symbol)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.secondary)
+                .frame(width: 16)
+            Text(corner.title)
+                .font(.system(size: 12))
+            Spacer()
+            Menu {
+                Button("Nothing") { set(.nothing) }
+                Button("Turn MacGestures on/off") { set(.toggleGestures) }
+                Divider()
+                Button("Open Safari") { set(.safari) }
+                Button("Open Terminal") { set(.terminal) }
+                Button("Open Claude") { set(.claude) }
+                Button("Open another app…") { chooseApp() }
+            } label: {
+                Text((prefs.corners[corner] ?? .nothing).title)
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+    }
+
+    private func set(_ action: CornerAction) {
+        prefs.corners[corner] = action
+    }
+
+    private func chooseApp() {
+        ControlPanel.current?.hide()          // the panel floats above everything, so get it out of the way
+        let picker = NSOpenPanel()
+        picker.title = "Choose an app for the \(corner.title.lowercased()) corner"
+        picker.allowedContentTypes = [.application]
+        picker.directoryURL = URL(fileURLWithPath: "/Applications")
+        picker.canChooseDirectories = false
+        picker.allowsMultipleSelection = false
+        NSApp.activate(ignoringOtherApps: true)
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+
+        let bundle = Bundle(url: url)
+        let name = (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? url.deletingPathExtension().lastPathComponent
+        set(.openApp(name: name, bundleID: bundle?.bundleIdentifier, path: url.path))
+    }
+}
+
+// MARK: - The whole panel
+
 struct ControlPanelView: View {
     @ObservedObject var levels = Levels.shared
+    @ObservedObject var prefs = Prefs.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // Header: name and on/off switch
             HStack(spacing: 6) {
-                Image(systemName: "hand.point.up.left.fill")
+                Image(systemName: prefs.enabled ? "hand.point.up.left.fill" : "hand.raised.slash.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.secondary)
                 Text("MacGestures")
                     .font(.system(size: 13, weight: .bold))
                 Spacer()
+                Toggle("", isOn: $prefs.enabled)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
             }
             .padding(.horizontal, 4)
 
@@ -122,8 +228,24 @@ struct ControlPanelView: View {
                                      audioDevice: Levels.shared.audioDevice, showHUD: false))
             }
 
+            Tile(title: "Slide speed", trailing: "") {
+                VStack(spacing: 8) {
+                    SpeedRow(label: "Volume", icon: "speaker.wave.2.fill", speed: $prefs.volumeSpeed)
+                    SpeedRow(label: "Brightness", icon: "sun.max.fill", speed: $prefs.brightnessSpeed)
+                    SpeedRow(label: "App switcher", icon: "square.stack.3d.up.fill", speed: $prefs.switcherSpeed)
+                }
+            }
+
+            Tile(title: "Corners", trailing: "double tap") {
+                VStack(spacing: 6) {
+                    ForEach(Corner.allCases, id: \.self) { corner in
+                        CornerRow(corner: corner)
+                    }
+                }
+            }
+
             HStack {
-                Text("Left edge: brightness   Right edge: volume")
+                Text("Edges: left brightness · right volume · bottom apps")
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
                 Spacer()
@@ -140,7 +262,7 @@ struct ControlPanelView: View {
             .padding(.top, 2)
         }
         .padding(12)
-        .frame(width: 300)
+        .frame(width: 340)
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
@@ -150,8 +272,8 @@ struct ControlPanelView: View {
 
 // MARK: - Glass panel window
 
-// Rounded-corner mask so the blurred glass has Control Center style corners
-private func roundedMask(_ radius: CGFloat) -> NSImage {
+// Rounded-corner mask so blurred glass gets smooth rounded corners
+func roundedMask(_ radius: CGFloat) -> NSImage {
     let side = radius * 2 + 1
     let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
         NSColor.black.setFill()
@@ -169,6 +291,8 @@ final class GlassPanel: NSPanel {
 
 // Owns the menu bar icon and the panel
 @MainActor final class ControlPanel: NSObject {
+    static weak var current: ControlPanel?
+
     private let statusItem: NSStatusItem
     private let panel: GlassPanel
     private var clickMonitor: Any?
@@ -206,12 +330,21 @@ final class GlassPanel: NSPanel {
         super.init()
 
         if let button = statusItem.button {
-            let icon = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "MacGestures")
-            icon?.isTemplate = true
-            button.image = icon
             button.target = self
             button.action = #selector(toggle(_:))
         }
+        ControlPanel.current = self
+        updateIcon()
+    }
+
+    // Menu bar icon shows whether gestures are on
+    static func refreshIcon() { current?.updateIcon() }
+
+    private func updateIcon() {
+        let name = Prefs.shared.enabled ? "slider.horizontal.3" : "hand.raised.slash"
+        let icon = NSImage(systemSymbolName: name, accessibilityDescription: "MacGestures")
+        icon?.isTemplate = true
+        statusItem.button?.image = icon
     }
 
     @objc func toggle(_ sender: Any?) {

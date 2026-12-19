@@ -6,7 +6,14 @@ Control your Mac with trackpad edge gestures.
 - **Left edge:** do the same on the left edge to change the **screen brightness**.
 
 - **Bottom edge:** put one finger on the bottom edge and slide **sideways** to open the app switcher: your open apps sit on an invisible globe, with live previews. The app in front is big, its two neighbours are smaller at the sides. Keep sliding to turn the globe, and lift your finger to switch to the app in front. A bottom-edge touch that moves up is treated as normal pointer use.
-- **Control panel:** click the menu bar icon for a frosted-glass panel, styled like Control Center, with a Display slider and a Sound slider. Click anywhere else to close it.
+- **Corners:** double-tap a corner of the trackpad. By default: top left opens Terminal, top right opens Safari, bottom right opens Claude, and bottom left turns MacGestures on or off (a small message confirms which). While it's off, only the on/off corner works.
+- **Control panel:** click the menu bar icon for a frosted-glass panel, styled like Control Center, with:
+  - an on/off switch
+  - Display and Sound sliders
+  - slide speeds for volume, brightness and the app switcher (0.25× to 3×)
+  - what each corner's double tap does: nothing, on/off, Safari, Terminal, Claude, or any app you pick
+  
+  Click anywhere else to close it. Your choices are saved and kept after a restart. The menu bar icon changes to a crossed-out hand while MacGestures is off.
 
 While you slide on an edge, macOS's own volume or brightness popup appears, the same one the keyboard keys show. It works whichever app you're using, because it reads the trackpad directly.
 
@@ -64,17 +71,26 @@ In `Config.swift`:
 | `brightnessSensitivity` | `1.0` | The same, for brightness. |
 | `minBrightness` | `0.03` | Lowest brightness a slide can set. Brightness 0 can turn the screen off completely. |
 | `fingerSmoothing` | `0.35` | Between 0 and 1. Lower is smoother but slightly slower to respond. |
+| `slideStartDistance` | `0.02` | An edge touch must move this far before the level changes, so taps (and corner double taps) never nudge it. |
 | `minStep` | `0.002` | Changes smaller than 0.2% are skipped. |
 | `showVolumeHUD` | `true` | Show macOS's own volume popup during right-edge slides. |
 | `showBrightnessHUD` | `true` | Show macOS's own brightness popup during left-edge slides. |
 | `freezePointerDuringSlides` | `true` | Keep the pointer still while you slide on an edge. |
 | `bottomEdgeHeight` | `0.10` | The bottom strip is the lowest 10% of the pad. |
 | `switcherStartDistance` | `0.03` | How far a bottom-edge touch must move before it counts as sideways (switcher) or upwards (normal use). |
-| `switcherStepWidth` | `0.07` | Sliding this much of the pad's width moves the ring by one app. Smaller is faster. |
+| `switcherStepWidth` | `0.07` | Sliding this much of the pad's width moves the ring by one app, at speed 1×. |
 | `switcherDirection` | `-1` | Which way the globe turns. Flip to `1` if it feels backwards. |
 | `switcherLivePreviews` | `true` | Show window previews on the cards. Needs Screen Recording permission. |
 | `switcherBlurBackground` | `true` | Blur the whole screen behind the globe. |
 | `switcherCurvedCards` | `true` | Bend the cards around the globe. `false` keeps them flat. |
+| `cornerSize` | `0.15` | Each corner zone is 15% of the pad's width and height. |
+| `tapMaxDuration` | `0.3` | Seconds a touch may last and still count as a tap. |
+| `tapMaxMove` | `0.03` | How far a tap may wander. |
+| `doubleTapWindow` | `0.45` | Most seconds allowed between the two taps. |
+| `blockCornerClicks` | `true` | Stop corner taps from also clicking (needs Accessibility permission). |
+| `clickGuardWindow` | `0.3` | A click this soon after a corner tap counts as part of the tap. |
+
+Speeds, the on/off switch and corner actions are changed in the control panel, not here. They're saved by `Prefs.swift`.
 
 The switcher's shape (card size, gap between cards, ring size, perspective) is set by the `Ring` values at the top of `CardRing.swift`.
 
@@ -96,7 +112,11 @@ Rebuild (or run `./install.sh` again) after changing a setting.
 | `CardRing.swift` | The switcher's look: curved cards on a turning ring, in real 3D (SceneKit) |
 | `RecentApps.swift` | Open apps in most-recently-used order |
 | `WindowPreviews.swift` | Pictures of each app's window (ScreenCaptureKit) |
-| `ControlPanel.swift` | Menu bar icon and glass panel |
+| `ControlPanel.swift` | Menu bar icon and glass panel: on/off, levels, speeds, corners |
+| `Corners.swift` | Spots corner double taps and runs their actions |
+| `Prefs.swift` | Settings changed in the panel, saved between runs |
+| `Toast.swift` | Small on-screen messages like "MacGestures off" |
+| `ClickGuard.swift` | Stops corner double taps from also clicking (Accessibility) |
 | `PrivateFrameworks.h` | C definitions for the private frameworks |
 
 ## How it works
@@ -112,6 +132,7 @@ Rebuild (or run `./install.sh` again) after changing a setting.
 
 ## Permissions
 
+- **Accessibility** is needed to stop corner double taps from also clicking where the pointer is. Without it, corners still work but their taps also click. When you run the app from Terminal, it's Terminal that needs the permission.
 - **Screen Recording** is needed only for live previews in the app switcher. When you run the app from Terminal, macOS asks on behalf of Terminal. The installed copy asks for itself. Because each build gets a new temporary signature, macOS may ask again after you reinstall.
 
 ## Limitations
@@ -119,7 +140,8 @@ Rebuild (or run `./install.sh` again) after changing a setting.
 - **Private frameworks.** Apple doesn't support `MultitouchSupport`, `DisplayServices` or `OSD`. A macOS update could break them, and apps that use them can't go on the Mac App Store.
 - **Some audio outputs can't be controlled.** Certain HDMI monitors don't allow software volume control. The menu bar shows "Vol --" then.
 - **Auto-brightness can undo your change.** If "Automatically adjust brightness" is on in System Settings > Displays, macOS may slowly move brightness back.
-- **Corners belong to the side edges.** A touch in the bottom-left or bottom-right corner starts a brightness or volume slide, not the switcher.
+- **Corners belong to the side edges.** A slide that starts in the bottom-left or bottom-right corner is a brightness or volume slide, not the switcher.
+- **Single clicks in an active corner arrive about half a second late.** To stop a corner double tap from also clicking where the pointer is, a click from a quick tap or press in a corner that has an action is held back until it's clear no second tap is coming. Set a corner to "Nothing" to remove the delay there, or turn off `blockCornerClicks`.
 - **Only the default trackpad.** If you use both the built-in trackpad and a Magic Trackpad, only one of them is read.
 
 ## Ideas

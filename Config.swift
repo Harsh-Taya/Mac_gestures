@@ -5,10 +5,12 @@ import Foundation
 
 enum Config {
     static let edgeWidth: Float = 0.08              // each edge strip is the outer 8% of the pad
-    static let volumeSensitivity: Float = 1.0       // full pad height = 100% change (negative flips direction)
-    static let brightnessSensitivity: Float = 1.0
+    static let volumeSensitivity: Float = 1.0       // full pad height = 100% change at speed 1x (negative flips direction)
+    static let brightnessSensitivity: Float = 1.0   // (the speed itself is set in the control panel)
     static let minBrightness: Float = 0.03          // never go fully dark (0 can turn the screen off)
     static let fingerSmoothing: Float = 0.35        // 0...1: lower = smoother but slightly laggier
+    static let slideStartDistance: Float = 0.02     // an edge touch must move this far before the level changes
+                                                    // (so taps and corner double taps never nudge it)
     static let minStep: Float = 0.002               // skip changes smaller than 0.2%
     static let showVolumeHUD = true                 // show macOS's own volume popup during right-edge slides
     static let showBrightnessHUD = true             // show macOS's own brightness popup during left-edge slides
@@ -17,11 +19,19 @@ enum Config {
     // App switcher (slide sideways along the bottom edge)
     static let bottomEdgeHeight: Float = 0.10       // the bottom strip is the lowest 10% of the pad
     static let switcherStartDistance: Float = 0.03  // how far the finger must move before deciding
-    static let switcherStepWidth: Float = 0.07      // slide this much of the pad's width to move one app (smaller = faster)
+    static let switcherStepWidth: Float = 0.07      // pad width per app at speed 1x (speed is set in the control panel)
     static let switcherDirection: Float = -1        // -1: drag the globe like a page; 1: the opposite
     static let switcherLivePreviews = true          // window previews (needs Screen Recording permission)
     static let switcherBlurBackground = true        // blur the whole screen behind the globe
     static let switcherCurvedCards = true           // bend the cards around the globe (false = flat)
+
+    // Corner double taps
+    static let cornerSize: Float = 0.15             // each corner zone is 15% of the pad's width and height
+    static let tapMaxDuration: Double = 0.3         // seconds a touch may last and still count as a tap
+    static let tapMaxMove: Float = 0.03             // how far a tap may wander
+    static let doubleTapWindow: Double = 0.45       // max seconds between the two taps
+    static let blockCornerClicks = true             // stop corner taps from also clicking (needs Accessibility)
+    static let clickGuardWindow: Double = 0.3       // a click this soon after a corner tap belongs to the tap
 
     // Run with  ./MacGestures --debug  to print what the app sees and does
     static let debug = CommandLine.arguments.contains("--debug")
