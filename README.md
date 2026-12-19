@@ -7,11 +7,11 @@ Control your Mac with trackpad edge gestures.
 
 - **Bottom edge:** put one finger on the bottom edge and slide **sideways** to open the app switcher: your open apps sit on an invisible globe, with live previews. The app in front is big, its two neighbours are smaller at the sides. Keep sliding to turn the globe, and lift your finger to switch to the app in front. A bottom-edge touch that moves up is treated as normal pointer use.
 - **Corners:** double-tap a corner of the trackpad. By default: top left opens Terminal, top right opens Safari, bottom right opens Claude, and bottom left turns MacGestures on or off (a small message confirms which). While it's off, only the on/off corner works.
-- **Control panel:** click the menu bar icon for a frosted-glass panel, styled like Control Center, with:
-  - an on/off switch
+- **Control panel:** click the menu bar icon for a frosted-glass panel laid out like Control Center:
+  - a Gestures on/off button, and a Permissions tile showing whether Accessibility and Screen Recording are allowed (click one to open its page in System Settings)
   - Display and Sound sliders
   - slide speeds for volume, brightness and the app switcher (0.25× to 3×)
-  - what each corner's double tap does: nothing, on/off, Safari, Terminal, Claude, or any app you pick
+  - a little map of the trackpad showing what each corner's double tap does, with the app's icon. Click a corner to pick: nothing, on/off, Safari, Terminal, Claude, or any app
   
   Click anywhere else to close it. Your choices are saved and kept after a restart. The menu bar icon changes to a crossed-out hand while MacGestures is off.
 
