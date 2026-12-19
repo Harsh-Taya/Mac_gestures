@@ -92,8 +92,11 @@ private func startIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float,
         Slide.ignoredFinger = finger            // turned off: only corner taps still work
         return
     }
-    let onAnEdge = x >= 1 - Config.edgeWidth || x <= Config.edgeWidth || y <= Config.bottomEdgeHeight
-    if onAnEdge && looksLikePalm(size: size, length: major) {
+    // Palm rejection. The size check is only for the side edges (palms resting there set off the
+    // volume/brightness popups); a thumb swiping along the bottom can be as big as a palm.
+    let onSideEdge = x >= 1 - Config.edgeWidth || x <= Config.edgeWidth
+    let onBottom = y <= Config.bottomEdgeHeight
+    if (onSideEdge || onBottom) && looksLikePalm(size: size, length: major, checkSize: onSideEdge) {
         Slide.ignoredFinger = finger
         return
     }
@@ -112,13 +115,14 @@ private func startIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float,
     }
 }
 
-// Palm rejection: too big for a finger, or right after typing (when palms brush the trackpad)
-private func looksLikePalm(size: Float, length: Float) -> Bool {
-    if Config.maxTouchSize > 0 && size > Config.maxTouchSize {
+// Palm rejection: right after typing (when palms brush the trackpad), or (if checkSize) too big
+// for a finger
+private func looksLikePalm(size: Float, length: Float, checkSize: Bool) -> Bool {
+    if checkSize && Config.maxTouchSize > 0 && size > Config.maxTouchSize {
         debugLog(String(format: "  ignored: touch size %.2f is bigger than a finger (palm?)", size))
         return true
     }
-    if Config.maxTouchLength > 0 && length > Config.maxTouchLength {
+    if checkSize && Config.maxTouchLength > 0 && length > Config.maxTouchLength {
         debugLog(String(format: "  ignored: touch length %.1f is longer than a finger (palm?)", length))
         return true
     }

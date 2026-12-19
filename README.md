@@ -72,8 +72,8 @@ In `Config.swift`:
 | `fingerSmoothing` | `0.35` | Between 0 and 1. Lower is smoother but slightly slower to respond. |
 | `slideStartDistance` | `0.02` | An edge touch must move this far before the level changes, so taps (and corner double taps) never nudge it. |
 | `ignoreEdgesAfterTyping` | `0.8` | Ignore edge and bottom slides this many seconds after a key press, when palms tend to brush the trackpad. `0` turns it off. |
-| `maxTouchSize` | `1.05` | Ignore edge touches heavier than this (palms). `0` turns it off. |
-| `maxTouchLength` | `13` | Ignore edge touches longer than this (palms). `0` turns it off. Measured on the author's Mac: fingers 0.24–0.86 heavy and 7–9.6 long, a palm 1.19 and 15.9. Run with `--debug` to see your own touches' numbers. |
+| `maxTouchSize` | `1.05` | Ignore left/right-edge touches heavier than this (palms). Not used for the bottom edge, where a swiping thumb can be as big as a palm. `0` turns it off. |
+| `maxTouchLength` | `13` | Ignore left/right-edge touches longer than this (palms). `0` turns it off. Measured on the author's Mac: fingers 0.24–0.86 heavy and 7–9.6 long, a palm 1.19 and 15.9. Run with `--debug` to see your own touches' numbers. |
 | `minStep` | `0.002` | Changes smaller than 0.2% are skipped. |
 | `showVolumeHUD` | `true` | Show macOS's own volume popup during right-edge slides. |
 | `showBrightnessHUD` | `true` | Show macOS's own brightness popup during left-edge slides. |
@@ -133,7 +133,7 @@ Rebuild (or run `./install.sh` again) after changing a setting.
 ## How it works
 
 1. **Reading fingers.** Apple's public APIs only report touches inside your own app's window. To see every finger anywhere, the app loads Apple's private `MultitouchSupport` framework, which reports each finger's position (0 to 1 across the pad) about 100 times a second. `PrivateFrameworks.h` describes that framework's data so Swift can read it.
-2. **Spotting the gesture.** Palm rejection comes first: touches right after typing, or bigger than a finger (`maxTouchSize`, `maxTouchLength`), are ignored. If exactly one finger lands in an edge strip, that finger controls the volume (right) or brightness (left) until it lifts, once it has moved a little, so taps never change the level. A finger on the bottom strip that moves sideways opens the app switcher. Two quick, still taps in the same corner run that corner's action. Touches that start anywhere else are ignored.
+2. **Spotting the gesture.** Palm rejection comes first: touches right after typing, or (on the left and right edges) bigger than a finger (`maxTouchSize`, `maxTouchLength`), are ignored. If exactly one finger lands in an edge strip, that finger controls the volume (right) or brightness (left) until it lifts, once it has moved a little, so taps never change the level. A finger on the bottom strip that moves sideways opens the app switcher. Two quick, still taps in the same corner run that corner's action. Touches that start anywhere else are ignored.
 3. **Changing the level.** The finger's height is smoothed and turned into a level. Volume is set through CoreAudio. Brightness is set through Apple's private `DisplayServices` framework. Both happen on a background thread, and only the newest value is sent, so slow calls never pile up.
 4. **The system popup.** Setting the volume or brightness in code doesn't show macOS's popup, and there's no public way to show it. So the app asks Apple's private `OSD` framework to show it directly, at the exact level. Panel sliders don't show it, the same way Control Center's sliders don't.
 5. **Keeping the pointer still.** macOS also sees the sliding finger as normal trackpad movement. When a slide starts, the app disconnects the trackpad from the pointer (`CGAssociateMouseAndMouseCursorPosition`) and reconnects it when the finger lifts. If the pointer drifts anyway, it's put back where it was. Both are public CoreGraphics functions, so no extra permission is needed.

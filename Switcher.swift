@@ -41,8 +41,12 @@ private var pendingRotation: Double? = nil
         ring?.setRotation(r)
     }
 
+    private static var openedAt = Date()
+
     static func open() {
+        let started = Date()
         apps = RecentApps.list()
+        debugLog(String(format: "switcher: listing %d apps took %.0f ms", apps.count, Date().timeIntervalSince(started) * 1000))
         guard !apps.isEmpty else { return }
         prepare()
         guard let w = window, let ring = ring else { return }
@@ -60,9 +64,11 @@ private var pendingRotation: Double? = nil
                      preview: WindowPreviews.cached(app.processIdentifier))
         })
         isOpen = true
+        openedAt = Date()
 
         w.alphaValue = 0
         w.orderFrontRegardless()
+        debugLog("switcher: window shown, visible=\(w.isVisible) onActiveSpace=\(w.isOnActiveSpace) frame=\(NSStringFromRect(w.frame)) screen=\(w.screen?.localizedName ?? "none"), open took \(Int(Date().timeIntervalSince(started) * 1000)) ms")
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.15
             w.animator().alphaValue = 1
@@ -80,8 +86,12 @@ private var pendingRotation: Double? = nil
 
     // commit: switch to the app in front. false = just close (a second finger touched down).
     static func finish(commit: Bool) {
-        guard isOpen else { return }
+        guard isOpen else {
+            debugLog("switcher: finger lifted, but the switcher wasn't open")
+            return
+        }
         isOpen = false
+        debugLog(String(format: "switcher: closed after %.0f ms on screen", Date().timeIntervalSince(openedAt) * 1000))
 
         let index = ring?.snap() ?? 0
         let chosen: NSRunningApplication? =

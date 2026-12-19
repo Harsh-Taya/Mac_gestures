@@ -13,8 +13,8 @@ enum Config {
                                                     // (so taps and corner double taps never nudge it)
     static let ignoreEdgesAfterTyping: Double = 0.8 // ignore edge and bottom slides this many seconds after a key
                                                     // press, when palms tend to brush the trackpad (0 = off)
-    static let maxTouchSize: Float = 1.05           // ignore touches heavier than this (palms); 0 = off
-    static let maxTouchLength: Float = 13           // ignore touches longer than this (palms); 0 = off
+    static let maxTouchSize: Float = 1.05           // left/right edges: ignore touches heavier than this (palms); 0 = off
+    static let maxTouchLength: Float = 13           // left/right edges: ignore touches longer than this (palms); 0 = off
                                                     // Measured on this Mac: fingers 0.24-0.86 / 7-9.6 long,
                                                     // palm 1.19 / 15.9 long. --debug shows each touch's numbers.
     static let minStep: Float = 0.002               // skip changes smaller than 0.2%
