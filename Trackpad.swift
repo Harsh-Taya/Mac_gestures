@@ -106,6 +106,7 @@ private func startIfOnEdge(_ finger: Int32, _ x: Float, _ y: Float,
     } else if x <= Config.edgeWidth {
         startLevelSlide(.brightness, finger, y)
     } else if y <= Config.bottomEdgeHeight {
+        RecentApps.refreshOpenApps()            // get the app list ready in case this becomes a swipe
         Slide.mode = .switcherPending
         Slide.activeFinger = finger
         Slide.startX = x

@@ -20,19 +20,76 @@ enum RecentApps {
             moveToFront(app.processIdentifier)
         }
 
-        // Learn which hidden windows are closed while their desktop is in view: every 10 seconds
-        // while you're using the Mac, and just after you switch desktops.
+        // Keep the list of apps with open windows ready in the background, so the switcher never
+        // waits for it: now, every 10 seconds while you're using the Mac, after you switch apps
+        // or desktops, and when a finger lands on the bottom edge (see Trackpad.swift).
         guard Config.switcherOnlyAppsWithWindows else { return }
+        refreshOpenApps()
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
             guard let anyInput = CGEventType(rawValue: UInt32.max) else { return }
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
-            if idle < Config.previewPauseWhenIdle { appsWithWindows() }
+            if idle < Config.previewPauseWhenIdle { refreshOpenApps() }
         }
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-        ) { _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { appsWithWindows() }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.activeSpaceDidChangeNotification,
+                     NSWorkspace.didActivateApplicationNotification,
+                     NSWorkspace.didTerminateApplicationNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { refreshOpenApps() }
+            }
         }
+    }
+
+    // MARK: Apps with open windows, kept ready in the background
+
+    private static let checkQueue = DispatchQueue(label: "macgestures.windowcheck", qos: .userInitiated)
+    private static let cacheLock = NSLock()
+    private static var cachedOpenApps: Set<pid_t>? = nil
+    private static var cachedAt = Date.distantPast
+    private static var refreshQueued = false
+
+    // Recheck in the background (safe to call from any thread, as often as you like)
+    static func refreshOpenApps() {
+        guard Config.switcherOnlyAppsWithWindows else { return }
+        cacheLock.lock()
+        if refreshQueued { cacheLock.unlock(); return }
+        refreshQueued = true
+        cacheLock.unlock()
+
+        checkQueue.async {
+            cacheLock.lock(); refreshQueued = false; cacheLock.unlock()
+            let started = Date()
+            let open = appsWithWindows()
+            cacheLock.lock()
+            cachedOpenApps = open
+            cachedAt = Date()
+            cacheLock.unlock()
+            debugLog(String(format: "window check done in the background in %.0f ms", Date().timeIntervalSince(started) * 1000))
+        }
+    }
+
+    // The latest answer, ready instantly. Only if there's none at all (just started) does it wait.
+    private static func openAppsNow() -> Set<pid_t> {
+        cacheLock.lock()
+        let cached = cachedOpenApps
+        let age = Date().timeIntervalSince(cachedAt)
+        cacheLock.unlock()
+        if let c = cached {
+            if age > 2 { refreshOpenApps() }           // freshen it for next time
+            return c.union(appsVisibleNow())           // plus anything that just appeared on screen
+        }
+        return checkQueue.sync { appsWithWindows() }
+    }
+
+    // Apps with a window visible on screen right now (quick: no questions to other apps)
+    private static func appsVisibleNow() -> Set<pid_t> {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
+        var pids = Set<pid_t>()
+        for w in windows where (w[kCGWindowLayer as String] as? Int) == 0 {
+            if let pid = w[kCGWindowOwnerPID as String] as? pid_t { pids.insert(pid) }
+        }
+        return pids
     }
 
     // Normal apps (the ones with a Dock icon): the current app first, then most recently used.
@@ -41,7 +98,7 @@ enum RecentApps {
         let current = currentApp()
         if let pid = current { moveToFront(pid) }
 
-        let withWindows = Config.switcherOnlyAppsWithWindows ? appsWithWindows() : nil
+        let withWindows = Config.switcherOnlyAppsWithWindows ? openAppsNow() : nil
         let apps = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && !$0.isTerminated }
             .filter { app in
@@ -96,7 +153,7 @@ enum RecentApps {
 
     // Windows known to be closed (kept hidden by their app). Learned while their desktop was in
     // view: the window wasn't visible there and its app reported no windows through Accessibility.
-    // Forgotten as soon as the window shows up on screen again.
+    // Forgotten as soon as the window shows up on screen again. Only used on checkQueue.
     private static var closedWindows = Set<Int>()
 
     // Apps that have at least one real open window.
@@ -107,17 +164,21 @@ enum RecentApps {
     //   3. on your current desktop but not visible: minimised or closed-and-hidden, so ask the app
     //      through Accessibility. Apps list minimised windows there, not closed ones. Windows of
     //      apps that say "no windows" are remembered as closed, for when you're on another desktop.
-    @discardableResult
-    static func appsWithWindows() -> Set<pid_t> {
+    // Runs on checkQueue only. Only real apps (with a Dock icon) are checked: system helpers
+    // never appear in the switcher, so asking them would only waste time.
+    private static func appsWithWindows() -> Set<pid_t> {
         let options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
         guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
+        let realApps = Set(NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .map { $0.processIdentifier })
         struct Candidate { let pid: pid_t; let id: Int; let onScreen: Bool }
         var candidates: [Candidate] = []
         for w in windows {
             guard (w[kCGWindowLayer as String] as? Int) == 0,
-                  let pid = w[kCGWindowOwnerPID as String] as? pid_t,
+                  let pid = w[kCGWindowOwnerPID as String] as? pid_t, realApps.contains(pid),
                   let id = w[kCGWindowNumber as String] as? Int,
                   (w[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = w[kCGWindowBounds as String] as? [String: Any],
@@ -157,18 +218,17 @@ enum RecentApps {
             }
         }
 
-        // 3. Ask those apps directly
+        // 3. Ask those apps directly, unless all their hidden windows are already known to be closed
         if AXIsProcessTrusted() {
-            for (pid, ids) in hiddenHere {
+            for (pid, ids) in hiddenHere where !open.contains(pid) {
+                if ids.allSatisfy({ closedWindows.contains($0) }) { continue }
                 let has = hasAccessibilityWindow(pid)
                 if has {
                     open.insert(pid)
                 } else {
                     closedWindows.formUnion(ids)     // remember: these are closed
                 }
-                if !open.contains(pid) || has {
-                    debugLog("  \(name(pid) ?? "?"): \(ids.count) hidden window(s) here, Accessibility says \(has ? "it has a window -> open" : "no windows -> closed")")
-                }
+                debugLog("  \(name(pid) ?? "?"): \(ids.count) hidden window(s) here, Accessibility says \(has ? "it has a window -> open" : "no windows -> closed")")
             }
         } else {
             debugLog("  no Accessibility permission: can't tell minimised from closed")
