@@ -1,5 +1,7 @@
 #!/bin/bash
 # Stops MacGestures and removes it from login. Your code in this folder is not touched.
+# (The "MacGestures Dev" signing certificate stays in your keychain; delete it in
+# Keychain Access if you no longer want it.)
 
 LABEL="com.dodo.macgestures"
 APP_DIR="$HOME/Library/Application Support/MacGestures"

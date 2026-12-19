@@ -31,7 +31,7 @@ cd Mac_gestures
 ./install.sh
 ```
 
-This builds the app, copies it to `~/Library/Application Support/MacGestures/`, and sets it to start every time you log in. If it ever crashes, macOS restarts it. If you choose **Quit** in the panel, it stays off until your next login.
+This builds the app, installs it as `~/Library/Application Support/MacGestures/MacGestures.app`, and sets it to start every time you log in. If it ever crashes, macOS restarts it. If you choose **Quit** in the panel, it stays off until your next login.
 
 - Messages and errors go to `~/Library/Logs/MacGestures.log`
 - After changing the code, run `./install.sh` again to install the new version
@@ -138,7 +138,10 @@ Rebuild (or run `./install.sh` again) after changing a setting.
 ## Permissions
 
 - **Accessibility** is needed to stop corner double taps from also clicking where the pointer is. Without it, corners still work but their taps also click. When you run the app from Terminal, it's Terminal that needs the permission.
-- **Screen Recording** is needed only for live previews in the app switcher. When you run the app from Terminal, macOS asks on behalf of Terminal. The installed copy asks for itself. Because each build gets a new temporary signature, macOS may ask again after you reinstall.
+- **Screen Recording** is needed only for live previews in the app switcher.
+- When you run the app from Terminal, macOS gives these permissions to Terminal. The installed copy asks for itself.
+- **Making permissions stick across rebuilds:** macOS ties permissions to the app's signature, and every build otherwise gets a new temporary one, so a permission stops applying even though System Settings still shows it switched on. So the first time you run `install.sh`, it uses `make-cert.sh` to create a self-signed certificate called `MacGestures Dev` in your login keychain and trust it for code signing (macOS asks for your password once). From then on it signs every build with it, and the app is installed as a real app with the ID `com.dodo.macgestures`. To remove the certificate later, delete "MacGestures Dev" in Keychain Access.
+- **If the panel shows orange dots even though you allowed MacGestures:** run `tccutil reset Accessibility com.dodo.macgestures; tccutil reset ScreenCapture com.dodo.macgestures`, also remove any older "MacGestures" entries in System Settings (select, click −), restart it with `launchctl kickstart -k gui/$(id -u)/com.dodo.macgestures`, and allow it again when asked.
 
 ## Limitations
 
