@@ -21,6 +21,7 @@ enum Config {
     static let switcherDirection: Float = -1        // -1: drag the globe like a page; 1: the opposite
     static let switcherLivePreviews = true          // window previews (needs Screen Recording permission)
     static let switcherBlurBackground = true        // blur the whole screen behind the globe
+    static let switcherCurvedCards = true           // bend the cards around the globe (false = flat)
 
     // Run with  ./MacGestures --debug  to print what the app sees and does
     static let debug = CommandLine.arguments.contains("--debug")

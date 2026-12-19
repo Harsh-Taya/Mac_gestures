@@ -9,7 +9,7 @@
 //   SystemHUD.swift     macOS's own volume/brightness popup (OSD)
 //   CursorLock.swift    keeps the pointer still during a slide
 //   Switcher.swift      bottom-edge app switcher: opens, turns, switches
-//   GlobeView.swift     the switcher's globe of cards
+//   CardRing.swift      the switcher's look: curved cards on a turning ring (SceneKit)
 //   RecentApps.swift    open apps in most-recently-used order
 //   WindowPreviews.swift pictures of each app's window (ScreenCaptureKit)
 //   ControlPanel.swift  menu bar icon + glass panel
@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RecentApps.start()
         WindowPreviews.start()
         controlPanel = ControlPanel()
+        Switcher.prepare()
 
         if Volume.outputDevice().flatMap(Volume.get) == nil {
             print("This output device doesn't allow volume control (e.g. some HDMI monitors).")

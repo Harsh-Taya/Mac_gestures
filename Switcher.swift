@@ -1,45 +1,23 @@
 // Switcher.swift
 // The app switcher opened by sliding one finger sideways along the bottom edge:
-// opens the globe, turns it as the finger moves, switches app when the finger lifts.
+// opens the ring of cards, turns it as the finger moves, switches app when the finger lifts.
 
 import Cocoa
-import SwiftUI
 
-// What the globe shows. Main thread only.
-final class SwitcherModel: ObservableObject {
-    static let shared = SwitcherModel()
-
-    struct Card: Identifiable {
-        let id: pid_t
-        let name: String
-        let icon: NSImage
-        var preview: NSImage?
-    }
-
-    @Published var cards: [Card] = []
-    @Published var rotation: Double = 0     // 0 = the app you started in, 1 = next app; can be fractional
-
-    // The card currently in front
-    var selectedIndex: Int {
-        let n = cards.count
-        guard n > 0 else { return 0 }
-        let r = Int(rotation.rounded())
-        return ((r % n) + n) % n
-    }
-
-    func setPreview(_ image: NSImage, for pid: pid_t) {
-        if let i = cards.firstIndex(where: { $0.id == pid }) { cards[i].preview = image }
-    }
-}
-
-// Newest globe position from the trackpad thread (protected by lock)
+// Newest ring position from the trackpad thread (protected by lock)
 private let rotationLock = NSLock()
 private var pendingRotation: Double? = nil
 
 @MainActor enum Switcher {
     private static var window: NSPanel?
+    private static var ring: CardRing?
     private static var apps: [NSRunningApplication] = []
     private static var isOpen = false
+
+    // Build the window and 3D scene ahead of time, so the first open isn't slow
+    static func prepare() {
+        if window == nil { window = makeWindow() }
+    }
 
     // Called from the trackpad thread as often as it likes: only the newest value reaches the screen
     nonisolated static func post(rotation r: Double) {
@@ -54,28 +32,45 @@ private var pendingRotation: Double? = nil
             let value = pendingRotation
             pendingRotation = nil
             rotationLock.unlock()
-            if let v = value { SwitcherModel.shared.rotation = v }
+            if let v = value { Switcher.applyRotation(v) }
         }
+    }
+
+    static func applyRotation(_ r: Double) {
+        guard isOpen else { return }
+        ring?.setRotation(r)
     }
 
     static func open() {
         apps = RecentApps.list()
         guard !apps.isEmpty else { return }
+        prepare()
+        guard let w = window, let ring = ring else { return }
 
-        let model = SwitcherModel.shared
-        model.rotation = 0
-        model.cards = apps.map { app in
-            SwitcherModel.Card(id: app.processIdentifier,
-                               name: app.localizedName ?? "App",
-                               icon: app.icon ?? NSImage(),
-                               preview: WindowPreviews.cached(app.processIdentifier))
-        }
+        // Cover the screen the pointer is on
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        if let s = screen?.frame { w.setFrame(s, display: false) }
+        ring.fitCamera()
+
+        ring.show(apps.map { app in
+            CardInfo(pid: app.processIdentifier,
+                     name: app.localizedName ?? "App",
+                     icon: app.icon ?? NSImage(),
+                     preview: WindowPreviews.cached(app.processIdentifier))
+        })
         isOpen = true
-        showWindow()
+
+        w.alphaValue = 0
+        w.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.15
+            w.animator().alphaValue = 1
+        }
 
         // Refresh the pictures of windows that are visible right now
         WindowPreviews.capture(pids: apps.map { $0.processIdentifier }) { pid, image in
-            SwitcherModel.shared.setPreview(image, for: pid)
+            Switcher.ring?.setPreview(image, for: pid)
         }
     }
 
@@ -84,12 +79,9 @@ private var pendingRotation: Double? = nil
         guard isOpen else { return }
         isOpen = false
 
-        let model = SwitcherModel.shared
-        let index = model.selectedIndex
+        let index = ring?.snap() ?? 0
         let chosen: NSRunningApplication? =
             (commit && index != 0 && index < apps.count) ? apps[index] : nil
-
-        withAnimation(.easeOut(duration: 0.15)) { model.rotation = model.rotation.rounded() }
 
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 120_000_000)   // let the snap finish
@@ -100,7 +92,7 @@ private var pendingRotation: Double? = nil
 
     // MARK: Window
 
-    // A window covering the whole screen: blurred background, globe in the middle
+    // A window covering the whole screen: blurred background, 3D ring of cards on top
     private static func makeWindow() -> NSPanel {
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
                         styleMask: [.borderless, .nonactivatingPanel],
@@ -122,31 +114,15 @@ private var pendingRotation: Double? = nil
         } else {
             root = NSView()
         }
-        let hosting = NSHostingView(rootView: GlobeView())   // the globe sits centred on top
-        hosting.frame = root.bounds
-        hosting.autoresizingMask = [.width, .height]
-        root.addSubview(hosting)
+        root.frame = NSRect(x: 0, y: 0, width: 1200, height: 800)
+
+        let r = CardRing()
+        r.view.frame = root.bounds
+        root.addSubview(r.view)
+        ring = r
+
         p.contentView = root
         return p
-    }
-
-    private static func showWindow() {
-        let w = window ?? makeWindow()
-        window = w
-
-        // Cover the screen the pointer is on
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-        if let s = screen?.frame {
-            w.setFrame(s, display: false)
-        }
-
-        w.alphaValue = 0
-        w.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.15
-            w.animator().alphaValue = 1
-        }
     }
 
     private static func hideWindow() {

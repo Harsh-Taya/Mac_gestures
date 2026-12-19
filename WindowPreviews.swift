@@ -13,6 +13,7 @@ import ScreenCaptureKit
 
 @MainActor enum WindowPreviews {
     private static var cache: [pid_t: NSImage] = [:]     // last good picture of each app
+    private static let maxPreviewWidth: CGFloat = 1200   // pixels: about 2x the front card's width
 
     static func cached(_ pid: pid_t) -> NSImage? { cache[pid] }
 
@@ -53,10 +54,15 @@ import ScreenCaptureKit
                     guard window.isOnScreen else { continue }    // minimised / other Space: comes out black
 
                     let filter = SCContentFilter(desktopIndependentWindow: window)
+                    // Sharp enough for a big card on a Retina screen (about 2 pixels per point),
+                    // but capped so pictures stay quick to take and light on memory.
                     let config = SCStreamConfiguration()
-                    let scale = min(1.0, 720.0 / max(window.frame.width, 1))   // small, so it's quick
-                    config.width = max(1, Int(window.frame.width * scale))
-                    config.height = max(1, Int(window.frame.height * scale))
+                    let pixelsPerPoint = NSScreen.main?.backingScaleFactor ?? 2
+                    let fullWidth = window.frame.width * pixelsPerPoint
+                    let scale = min(1.0, Self.maxPreviewWidth / max(fullWidth, 1))
+                    config.width = max(1, Int(fullWidth * scale))
+                    config.height = max(1, Int(window.frame.height * pixelsPerPoint * scale))
+                    config.captureResolution = .best
                     config.showsCursor = false
 
                     guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter,
