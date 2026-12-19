@@ -2,20 +2,30 @@
 // Pictures of each app's main window for the switcher cards (ScreenCaptureKit, public API).
 // Needs Screen Recording permission; without it, cards show the app icon instead.
 //
-// Some apps (Safari, for one) stop drawing a window that's covered by another window,
-// so a picture taken then comes out black. To get good pictures:
-//   - each app is photographed the moment you leave it, while its window is still fully drawn
-//   - windows that aren't on screen are skipped
-//   - pictures that come out blank are thrown away, keeping the last good one
+// Goal: every app has a picture, even ones you haven't switched to, without costing much battery.
+//   - The app you're in is photographed shortly after you switch to it, then every few seconds.
+//   - A slow background sweep photographs other apps that have no picture yet, or an old one.
+//   - At startup, and when the switcher opens, apps with no picture at all are photographed.
+//   - Nothing is photographed while you're away from the Mac (no input for a minute).
+//
+// Some apps (Safari, for one) stop drawing the covered parts of a window, so a picture of a
+// covered window can come out black or half black. Those pictures are thrown away, and the
+// last good one is kept.
 
 import Cocoa
 import ScreenCaptureKit
 
 @MainActor enum WindowPreviews {
-    private static var cache: [pid_t: NSImage] = [:]     // last good picture of each app
-    private static let maxPreviewWidth: CGFloat = 1200   // pixels: about 2x the front card's width
+    private struct Shot {
+        let image: NSImage
+        let taken: Date
+    }
 
-    static func cached(_ pid: pid_t) -> NSImage? { cache[pid] }
+    private static var shots: [pid_t: Shot] = [:]           // last good picture of each app
+    private static var inFlight = Set<pid_t>()               // being photographed right now
+    private static let maxPreviewWidth: CGFloat = 1200       // pixels: about 2x the front card's width
+
+    static func cached(_ pid: pid_t) -> NSImage? { shots[pid]?.image }
 
     static func start() {
         guard Config.switcherLivePreviews else { return }
@@ -26,19 +36,67 @@ import ScreenCaptureKit
             CGRequestScreenCaptureAccess()
         }
 
-        // Photograph each app as you leave it
+        // Shortly after you switch to an app (once its window has come to the front)
         NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
-        ) { note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  app.activationPolicy == .regular else { return }
-            let pid = app.processIdentifier
-            Task { @MainActor in capture(pids: [pid]) }
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                captureCurrentApp()
+            }
+        }
+
+        // Every few seconds: the app you're in
+        Timer.scheduledTimer(withTimeInterval: Config.previewRefreshInterval, repeats: true) { _ in
+            Task { @MainActor in
+                if !userIsAway { captureCurrentApp() }
+            }
+        }
+
+        // Every so often: a few other apps with no picture or an old one
+        Timer.scheduledTimer(withTimeInterval: Config.previewSweepInterval, repeats: true) { _ in
+            Task { @MainActor in
+                if !userIsAway { sweep(limit: 3) }
+            }
+        }
+
+        // Soon after starting: a first picture of everything
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            sweep(limit: 100, onlyMissing: true)
         }
     }
 
-    // Captures the apps in the order given (nearest cards first). Each good picture is
-    // saved and handed to onImage as soon as it's ready.
+    // Photograph the app you're in (its window is in front, so it's fully drawn)
+    static func captureCurrentApp() {
+        guard let pid = RecentApps.currentApp() else { return }
+        capture(pids: [pid])
+    }
+
+    // Photograph apps that have no picture (and, unless onlyMissing, ones whose picture is old)
+    static func sweep(limit: Int, onlyMissing: Bool = false,
+                      onImage: (@MainActor (pid_t, NSImage) -> Void)? = nil) {
+        let now = Date()
+        let pids = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && !$0.isTerminated }
+            .map { $0.processIdentifier }
+        let missing = pids.filter { shots[$0] == nil }
+        let old = onlyMissing ? [] : pids.filter {
+            guard let shot = shots[$0] else { return false }
+            return now.timeIntervalSince(shot.taken) > Config.previewMaxAge
+        }
+        let todo = Array((missing + old).prefix(limit))
+        if !todo.isEmpty { capture(pids: todo, onImage: onImage) }
+    }
+
+    // True if there's been no keyboard, trackpad or mouse input for a while
+    private static var userIsAway: Bool {
+        guard let anyInput = CGEventType(rawValue: UInt32.max) else { return false }
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+        return idle > Config.previewPauseWhenIdle
+    }
+
+    // Captures the apps in the order given. Each good picture is saved and handed to onImage.
     static func capture(pids: [pid_t], onImage: (@MainActor (pid_t, NSImage) -> Void)? = nil) {
         guard Config.switcherLivePreviews else { return }
         guard #available(macOS 14.0, *) else { return }
@@ -46,33 +104,39 @@ import ScreenCaptureKit
             debugLog("no Screen Recording permission: cards show app icons")
             return
         }
+        let todo = pids.filter { !inFlight.contains($0) }
+        guard !todo.isEmpty else { return }
+        todo.forEach { inFlight.insert($0) }
+
         Task { @MainActor in
+            defer { todo.forEach { inFlight.remove($0) } }
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-                for pid in pids {
+                for pid in todo {
                     guard let window = mainWindow(of: pid, in: content.windows) else { continue }
-                    guard window.isOnScreen else { continue }    // minimised / other Space: comes out black
+                    let appName = window.owningApplication?.applicationName ?? "?"
 
-                    let filter = SCContentFilter(desktopIndependentWindow: window)
                     // Sharp enough for a big card on a Retina screen (about 2 pixels per point),
                     // but capped so pictures stay quick to take and light on memory.
                     let config = SCStreamConfiguration()
                     let pixelsPerPoint = NSScreen.main?.backingScaleFactor ?? 2
                     let fullWidth = window.frame.width * pixelsPerPoint
-                    let scale = min(1.0, Self.maxPreviewWidth / max(fullWidth, 1))
+                    let scale = min(1.0, maxPreviewWidth / max(fullWidth, 1))
                     config.width = max(1, Int(fullWidth * scale))
                     config.height = max(1, Int(window.frame.height * pixelsPerPoint * scale))
                     config.captureResolution = .best
                     config.showsCursor = false
 
+                    let filter = SCContentFilter(desktopIndependentWindow: window)
                     guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter,
                                                                               configuration: config) else { continue }
-                    if isBlank(cg) {
-                        debugLog("picture of \(window.owningApplication?.applicationName ?? "?") came out blank, keeping the last good one")
+                    guard looksComplete(cg) else {
+                        debugLog("picture of \(appName) came out (partly) black, keeping the last good one")
                         continue
                     }
                     let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-                    cache[pid] = image
+                    shots[pid] = Shot(image: image, taken: Date())
+                    debugLog("got a picture of \(appName) (\(cg.width)x\(cg.height))")
                     onImage?(pid, image)
                 }
             } catch {
@@ -93,24 +157,26 @@ import ScreenCaptureKit
             ?? mine.max { area($0) < area($1) }
     }
 
-    // True if the picture is (almost) completely black or empty
-    private static func isBlank(_ image: CGImage) -> Bool {
-        let side = 16
+    // False if a quarter or more of the picture is pure black (or empty): a window that wasn't
+    // fully drawn. Normal dark-mode windows are dark grey, not pure black, so they pass.
+    private static func looksComplete(_ image: CGImage) -> Bool {
+        let side = 8
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let drawn: Bool = pixels.withUnsafeMutableBytes { buffer in
             guard let ctx = CGContext(data: buffer.baseAddress, width: side, height: side,
                                       bitsPerComponent: 8, bytesPerRow: side * 4,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            ctx.interpolationQuality = .low
+            ctx.interpolationQuality = .medium
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
             return true
         }
-        guard drawn else { return false }
+        guard drawn else { return true }
+        var blackCells = 0
         for i in stride(from: 0, to: pixels.count, by: 4)
-        where max(pixels[i], pixels[i + 1], pixels[i + 2]) > 8 {
-            return false
+        where max(pixels[i], pixels[i + 1], pixels[i + 2]) <= 6 {
+            blackCells += 1
         }
-        return true
+        return blackCells < (side * side) / 4
     }
 }

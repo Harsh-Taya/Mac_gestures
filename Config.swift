@@ -22,6 +22,11 @@ enum Config {
     static let switcherStepWidth: Float = 0.07      // pad width per app at speed 1x (speed is set in the control panel)
     static let switcherDirection: Float = -1        // -1: drag the globe like a page; 1: the opposite
     static let switcherLivePreviews = true          // window previews (needs Screen Recording permission)
+    static let switcherOnlyAppsWithWindows = true   // hide apps whose windows you've all closed
+    static let previewRefreshInterval: Double = 5   // seconds between pictures of the app you're in
+    static let previewSweepInterval: Double = 20    // seconds between background pictures of other apps
+    static let previewMaxAge: Double = 120          // a picture older than this gets retaken in the background
+    static let previewPauseWhenIdle: Double = 60    // take no pictures after this many seconds without input
     static let switcherBlurBackground = true        // blur the whole screen behind the globe
     static let switcherCurvedCards = true           // bend the cards around the globe (false = flat)
 

@@ -68,8 +68,12 @@ private var pendingRotation: Double? = nil
             w.animator().alphaValue = 1
         }
 
-        // Refresh the pictures of windows that are visible right now
-        WindowPreviews.capture(pids: apps.map { $0.processIdentifier }) { pid, image in
+        // Refresh the picture of the app you're in, and photograph any app that has no picture
+        // yet. Cards update as the pictures arrive.
+        WindowPreviews.capture(pids: [apps[0].processIdentifier]) { pid, image in
+            Switcher.ring?.setPreview(image, for: pid)
+        }
+        WindowPreviews.sweep(limit: 100, onlyMissing: true) { pid, image in
             Switcher.ring?.setPreview(image, for: pid)
         }
     }
