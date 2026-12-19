@@ -14,9 +14,15 @@ private var pendingRotation: Double? = nil
     private static var apps: [NSRunningApplication] = []
     private static var isOpen = false
 
-    // Build the window and 3D scene ahead of time, so the first open isn't slow
+    // Build the window and 3D scene ahead of time, so the first open isn't slow.
+    // Every new app picture is painted into a card right away, ready for the next open.
     static func prepare() {
         if window == nil { window = makeWindow() }
+        WindowPreviews.onNewPicture = { pid, image in
+            guard let app = NSRunningApplication(processIdentifier: pid) else { return }
+            ring?.prepare(CardInfo(pid: pid, name: app.localizedName ?? "App",
+                                   icon: app.icon ?? NSImage(), preview: image))
+        }
     }
 
     // Called from the trackpad thread as often as it likes: only the newest value reaches the screen
@@ -74,12 +80,9 @@ private var pendingRotation: Double? = nil
             w.animator().alphaValue = 1
         }
 
-        // Refresh the picture of the app you're in, and photograph any app that has no picture
-        // yet. Cards update as the pictures arrive.
+        // A fresh picture of the app you're in (the front card). Other apps are photographed
+        // after the switcher closes, so no picture-taking competes with the swipe.
         WindowPreviews.capture(pids: [apps[0].processIdentifier]) { pid, image in
-            Switcher.ring?.setPreview(image, for: pid)
-        }
-        WindowPreviews.sweep(limit: 100, onlyMissing: !Config.previewsOnlyWhenSwitcherOpens) { pid, image in
             Switcher.ring?.setPreview(image, for: pid)
         }
     }
@@ -101,6 +104,12 @@ private var pendingRotation: Double? = nil
             try? await Task.sleep(nanoseconds: 120_000_000)   // let the snap finish
             hideWindow()
             if let app = chosen { activate(app) }
+
+            // Now photograph apps with no picture or an old one, ready for next time
+            if Config.previewsOnlyWhenSwitcherOpens {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                WindowPreviews.sweep(limit: 100)
+            }
         }
     }
 

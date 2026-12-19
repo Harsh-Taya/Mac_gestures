@@ -27,6 +27,9 @@ import ScreenCaptureKit
 
     static func cached(_ pid: pid_t) -> NSImage? { shots[pid]?.image }
 
+    // Told about every new good picture (the switcher uses it to paint cards ahead of time)
+    static var onNewPicture: (@MainActor (pid_t, NSImage) -> Void)?
+
     static func start() {
         guard Config.switcherLivePreviews else { return }
         if !CGPreflightScreenCaptureAccess() {
@@ -37,8 +40,15 @@ import ScreenCaptureKit
         }
 
         // Every picture makes macOS show its screen-recording dot in the menu bar for a while.
-        // In this mode pictures are only taken when the switcher opens (see Switcher.open).
-        if Config.previewsOnlyWhenSwitcherOpens { return }
+        // In this mode pictures are taken once at startup (so even the first switcher has them),
+        // then only around the switcher (see Switcher.open and Switcher.finish).
+        if Config.previewsOnlyWhenSwitcherOpens {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                sweep(limit: 100, onlyMissing: true)
+            }
+            return
+        }
 
         // Shortly after you switch to an app (once its window has come to the front)
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -142,6 +152,7 @@ import ScreenCaptureKit
                     shots[pid] = Shot(image: image, taken: Date())
                     debugLog("got a picture of \(appName) (\(cg.width)x\(cg.height))")
                     onImage?(pid, image)
+                    onNewPicture?(pid, image)
                 }
             } catch {
                 debugLog("couldn't list windows for previews: \(error.localizedDescription)")

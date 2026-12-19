@@ -37,6 +37,11 @@ enum Ring {
     private var nodes: [SCNNode] = []          // one per card, same order as `cards`
     private var rotation: Double = 0           // 0 = first card in front, 1 = next card, can be fractional
 
+    // Painted card pictures, reused between opens so opening the switcher doesn't repaint them.
+    // A face is repainted only when that app's picture changes.
+    private var faceCache: [pid_t: (source: ObjectIdentifier?, texture: CGImage?)] = [:]
+    private var labelCache: [pid_t: CGImage] = [:]
+
     init() {
         view = SCNView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800), options: nil)
         view.scene = scene
@@ -70,11 +75,46 @@ enum Ring {
         layout()
     }
 
+    // A new picture arrived while the switcher is open: paint it in the background, then swap it in
     func setPreview(_ image: NSImage, for pid: pid_t) {
         guard let i = cards.firstIndex(where: { $0.pid == pid }) else { return }
         cards[i].preview = image
-        let face = nodes[i].childNode(withName: "card", recursively: false)
-        face?.geometry?.firstMaterial?.diffuse.contents = CardRing.renderFace(cards[i])
+        prepare(cards[i])
+    }
+
+    // Paint a card's picture in the background and keep it ready for the next open.
+    // If that card is on screen now, it's updated as soon as the painting is done.
+    func prepare(_ card: CardInfo) {
+        let key = card.preview.map { ObjectIdentifier($0) }
+        if let hit = faceCache[card.pid], hit.source == key { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let texture = CardRing.renderFace(card)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.faceCache[card.pid] = (key, texture)
+                if let j = self.cards.firstIndex(where: { $0.pid == card.pid }),
+                   self.cards[j].preview.map({ ObjectIdentifier($0) }) == key {
+                    let face = self.nodes[j].childNode(withName: "card", recursively: false)
+                    face?.geometry?.firstMaterial?.diffuse.contents = texture
+                }
+            }
+        }
+    }
+
+    // The painted face for a card: from the cache if its picture hasn't changed, else painted now
+    private func face(for card: CardInfo) -> CGImage? {
+        let key = card.preview.map { ObjectIdentifier($0) }
+        if let hit = faceCache[card.pid], hit.source == key { return hit.texture }
+        let texture = CardRing.renderFace(card)
+        faceCache[card.pid] = (key, texture)
+        return texture
+    }
+
+    private func label(for card: CardInfo) -> CGImage? {
+        if let hit = labelCache[card.pid] { return hit }
+        let image = CardRing.renderLabel(card)
+        if let image = image { labelCache[card.pid] = image }
+        return image
     }
 
     func setRotation(_ r: Double) {
@@ -123,10 +163,10 @@ enum Ring {
 
         let face = SCNNode(geometry: panel.copy() as? SCNGeometry)
         face.name = "card"
-        face.geometry?.materials = [CardRing.material(CardRing.renderFace(card))]
+        face.geometry?.materials = [CardRing.material(self.face(for: card))]
         holder.addChildNode(face)
 
-        if let labelImage = CardRing.renderLabel(card) {
+        if let labelImage = label(for: card) {
             let s = Ring.textureScale
             let plane = SCNPlane(width: CGFloat(labelImage.width) / s, height: CGFloat(labelImage.height) / s)
             plane.materials = [CardRing.material(labelImage)]
@@ -185,7 +225,7 @@ enum Ring {
     // MARK: Painting the card pictures
 
     // The card: window preview (or app icon on glass), rounded corners, thin light border
-    static func renderFace(_ card: CardInfo) -> CGImage? {
+    nonisolated static func renderFace(_ card: CardInfo) -> CGImage? {
         let s = Ring.textureScale
         return paint(width: Int(Ring.cardWidth * s), height: Int(Ring.cardHeight * s)) { rect in
             let r = Ring.cornerRadius * s
@@ -210,7 +250,7 @@ enum Ring {
     }
 
     // App icon and name on a dark glass capsule
-    static func renderLabel(_ card: CardInfo) -> CGImage? {
+    nonisolated static func renderLabel(_ card: CardInfo) -> CGImage? {
         let s = Ring.textureScale
         let font = NSFont.systemFont(ofSize: 15 * s, weight: .semibold)
         let text = NSAttributedString(string: card.name,
@@ -234,7 +274,7 @@ enum Ring {
     }
 
     // Runs AppKit drawing code into a fresh transparent bitmap
-    private static func paint(width: Int, height: Int, _ body: (NSRect) -> Void) -> CGImage? {
+    nonisolated private static func paint(width: Int, height: Int, _ body: (NSRect) -> Void) -> CGImage? {
         guard width > 0, height > 0,
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                   bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -247,7 +287,7 @@ enum Ring {
     }
 
     // The rectangle that covers `rect` completely while keeping the picture's shape
-    private static func aspectFill(_ size: NSSize, into rect: NSRect) -> NSRect {
+    nonisolated private static func aspectFill(_ size: NSSize, into rect: NSRect) -> NSRect {
         guard size.width > 0, size.height > 0 else { return rect }
         let k = max(rect.width / size.width, rect.height / size.height)
         let w = size.width * k, h = size.height * k
